@@ -1,6 +1,6 @@
-# Maven development workflow
+# Assistant development workflow
 
-This repository contains the existing Assistant Mac app and the Maven launch work.
+This repository contains the existing Assistant Mac app and its launch work.
 The app has not yet been renamed. Launch implementation status is tracked in
 [PROGRESS.md](docs/launch/PROGRESS.md); backend setup is in [backend/README.md](backend/README.md).
 

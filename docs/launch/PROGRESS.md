@@ -2,7 +2,7 @@
 
 ## 2026-11-16 — Private GitHub repository established
 
-Created [Krishna02213/Maven](https://github.com/Krishna02213/Maven) and verified it
+Created [Krishna02213/assistant](https://github.com/Krishna02213/assistant) and verified it
 is private. Initialized local `main` with this repository as `origin`. The initial
 baseline contains the existing Swift app, resources/scripts, backend implementation,
 locked dependencies, database migration/tests and all launch planning/progress.
@@ -17,6 +17,10 @@ again before initial publication; the 5 PostgreSQL checks passed earlier today.
 The owner requested daily commits/pushes starting with subsequent work sessions.
 [CONTRIBUTING.md](../../CONTRIBUTING.md) records that workflow and the continuing
 prohibition on Claude API calls. This does not create an unattended daily schedule.
+
+Repository was initially named Maven due to a mistaken interpretation of the
+owner's message, then renamed to `assistant` at their request. The local origin
+and current documentation now use `Krishna02213/assistant`; visibility stays private.
 
 ## 2026-11-16 — Additional step: Part 2a completed
 

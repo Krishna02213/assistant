@@ -1,6 +1,6 @@
 # Assistant
 
-Launch development is tracked in the private **Maven** repository. See the
+Launch development is tracked in the private **assistant** repository. See the
 [current progress](docs/launch/PROGRESS.md), [launch roadmap](docs/launch/ROADMAP.md),
 [local backend setup](backend/README.md) and [contribution workflow](CONTRIBUTING.md).
 The existing Mac app below still uses its original personal API-key flow while
