@@ -1,0 +1,28 @@
+# Swift builds, packaged apps and local diagnostic artifacts
+.build/
+build/
+dist/
+.swiftpm/
+DerivedData/
+*.xcuserstate
+xcuserdata/
+
+# Dependencies and generated test output
+node_modules/
+coverage/
+
+# Local configuration, credentials and signing materials
+.env
+.env.*
+!.env.example
+*.pem
+*.p12
+*.pfx
+*.key
+*.mobileprovision
+
+# macOS/editor files
+.DS_Store
+.idea/
+.vscode/
+*.log

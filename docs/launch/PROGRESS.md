@@ -1,0 +1,106 @@
+# Launch work progress
+
+## 2026-11-16 — Private GitHub repository established
+
+Created [Krishna02213/Maven](https://github.com/Krishna02213/Maven) and verified it
+is private. Initialized local `main` with this repository as `origin`. The initial
+baseline contains the existing Swift app, resources/scripts, backend implementation,
+locked dependencies, database migration/tests and all launch planning/progress.
+Generated bundles, build output, node_modules, local environment files and signing
+credentials are excluded by ignore rules. A staged-file credential-pattern scan
+found no recognized secret patterns; documented local fixtures remain included.
+
+Local commit identity uses the owner's GitHub-associated noreply address. No past
+commit dates are fabricated. Strict TypeScript and all 12 offline checks passed
+again before initial publication; the 5 PostgreSQL checks passed earlier today.
+
+The owner requested daily commits/pushes starting with subsequent work sessions.
+[CONTRIBUTING.md](../../CONTRIBUTING.md) records that workflow and the continuing
+prohibition on Claude API calls. This does not create an unattended daily schedule.
+
+## 2026-11-16 — Additional step: Part 2a completed
+
+User requested the next step today after agreeing to a ten-working-day target for
+the Mac app plus download website. Claude API calls remain prohibited until the
+user explicitly authorizes them.
+
+Delivered:
+- Strict static TypeScript checks for backend code, scripts and tests; locked npm
+  dependencies and `npm ci` setup. PostgreSQL driver and compiler are local tools.
+- Dedicated loopback PostgreSQL Docker setup with a pinned image and persistent
+  development volume; no hosted service or paid account provisioned.
+- Transactional numbered migrations, checksums, concurrent-run locking and rollback.
+- Private account/wallet schema with zero-balance defaults, valid roles/statuses,
+  ownership constraints, nonnegative balances and default-deny row security.
+- Parameterized PostgreSQL account/wallet read adapter, ready for later integration.
+- Isolated database tests that create/remove only generated temporary databases.
+
+Verification: strict type checking passed; 12 offline/API tests and 5 real
+PostgreSQL integration tests passed (17 total). Initial migration applied to the
+empty development database; a second run reported it already up to date. Tests
+verified concurrent runners, account persistence/isolation, constraints, rollback,
+checksum drift and unprivileged access. Test databases were cleaned up. The Compose
+database was stopped after verification; its development volume remains for reuse.
+
+The fake HTTP server still uses memory and canned answers. Database adapter wiring,
+real identity verification, account provisioning, ledger mutations and metered
+sessions are not implemented. No Mac code/bundle or Desktop installation changed;
+no Claude calls, paid service checks or public deployment occurred.
+
+Next slice: managed authentication and verified account provisioning, with Google
+and email OTP as the proposed login options. A real provider project/configuration
+is required for end-to-end Google/OTP checks. Develop local adapters and account
+provisioning tests first if those settings are not yet available. Keep the explicit
+Claude prohibition in all future progress notes until revoked by the user.
+
+## 2026-11-16 — Local backend skeleton completed (Part 2a, first slice)
+
+Delivered [backend setup and run instructions](../../backend/README.md), TypeScript
+HTTP server, injectable identity/account/answer interfaces and in-memory fixtures.
+Endpoints: health, current account, simulated wallet and development-only streamed
+answer. Access checks cover expired/unknown tokens and disabled/unprovisioned
+accounts. Fixture access requires loopback, expected Host and no browser Origin.
+Startup requires explicit local-fake mode and refuses production NODE_ENV.
+
+Verification: `cd backend && npm test` — 11/11 passing integration tests on Node
+25.2.1. Separate `npm start` smoke check verified health and Alice's fake balance;
+the smoke server was stopped. No dependencies installed, external API calls, real
+credentials, provisioning or Mac source/bundle changes. Public local fixture tokens
+are not real login. Demo answers never debit a wallet and are not a paid API.
+
+Remaining Part 2a work: database migration/setup and a compiler/type-check gate.
+No PostgreSQL tooling is installed; no migration is claimed as written or verified.
+Node's built-in TypeScript execution does not perform static type checking.
+No persistence, Google/OTP, real credit ledger, timed sessions, payment or provider
+connection exists yet. The installed Desktop app still uses its original flow.
+
+Next suggested working session: add the type-check gate and establish a local
+PostgreSQL migration/test workflow, then account/wallet schema. Keep it local and
+use fake providers; choose managed authentication before hosted integration.
+
+## 2026-11-15 — Part 1 completed
+
+Scope authorized: planning documents and source integration review only.
+
+Delivered:
+- [Product rules and open decisions](PRODUCT.md)
+- [Backend model, API outline and code integration map](ARCHITECTURE.md)
+- [Small implementation milestones and release gates](ROADMAP.md)
+
+Source review covered the existing key storage, direct provider requests, two audio
+streams, session lifecycle, typed/screen requests, drafts/classification/prewarming,
+post-session summary, local file ownership and CLI entry points. Existing app
+sources, bundle, Desktop installation, personal data and credentials were not changed.
+
+Verification: documentation links and required sections checked locally. No runtime
+tests were necessary for documentation-only changes. Earlier installed-build checks
+passed 138/138; they were not rerun today and do not validate the proposed backend.
+No paid APIs, service provisioning, dependency installation or deployment performed.
+
+Open decisions are in PRODUCT.md. Email OTP as an alternative to Google, Supabase,
+package sizes and lease timings remain proposals, not confirmed business rules.
+
+Next suggested slice: Part 2a, a local-only backend skeleton with fake identity and
+provider adapters, plus a reproducible run command. Do not add real OAuth credentials,
+payments or provider calls in that slice. Begin when the user requests the next part;
+today's instruction does not schedule or authorize unattended daily execution.
