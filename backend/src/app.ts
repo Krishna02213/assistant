@@ -2,6 +2,7 @@ import { createServer } from 'node:http';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { randomUUID } from 'node:crypto';
 import type { Dependencies } from './contracts.ts';
+import { AccountDisabledError, AuthUnavailableError, SessionRevokedError } from './auth.ts';
 
 class ApiError extends Error {
   status: number;
@@ -42,6 +43,7 @@ function json(res: ServerResponse, status: number, body: unknown) {
 }
 
 export function createLocalServer(deps: Dependencies) {
+  const mode = deps.auth ? 'local-supabase' : 'local-fake';
   const server = createServer(async (req, res) => {
     const requestId = randomUUID();
     const abort = new AbortController();
@@ -57,29 +59,55 @@ export function createLocalServer(deps: Dependencies) {
         throw new ApiError(403, 'local_only');
       }
       if (req.url === '/health' && req.method === 'GET') {
-        json(res, 200, { status: 'ok', mode: 'local-fake', persistence: 'memory', billing_enabled: false });
+        json(res, 200, { status: 'ok', mode, persistence: deps.auth ? 'postgres' : 'memory', billing_enabled: false });
         return;
       }
       const routes = new Map([
-        ['/v1/me', 'GET'], ['/v1/wallet', 'GET'], ['/dev/answers', 'POST'],
+        ['/v1/me', 'GET'], ['/v1/wallet', 'GET'],
       ]);
+      if (deps.auth) {
+        routes.set('/v1/auth/bootstrap', 'POST');
+        routes.set('/v1/auth/logout', 'POST');
+      } else { routes.set('/dev/answers', 'POST'); }
       const method = routes.get(req.url ?? '');
       if (!method) throw new ApiError(404, 'not_found');
       if (req.method !== method) {
         res.setHeader('allow', method);
         throw new ApiError(405, 'method_not_allowed');
       }
-      const match = /^Bearer ([A-Za-z0-9_-]{1,256})$/.exec(req.headers.authorization ?? '');
+      const match = /^Bearer ([A-Za-z0-9_.-]{1,8192})$/.exec(req.headers.authorization ?? '');
       const identity = match ? await deps.identity.verify(match[1]) : null;
       if (!identity || identity.expiresAt <= deps.now()) throw new ApiError(401, 'unauthenticated');
+      if (deps.auth) {
+        if (!identity.email || !identity.sessionId) throw new ApiError(401, 'unauthenticated');
+        if (req.url?.startsWith('/v1/auth/') &&
+            (req.headers['transfer-encoding'] || Number(req.headers['content-length'] ?? 0) > 0)) {
+          throw new ApiError(400, 'body_not_allowed');
+        }
+        if (await deps.auth.isSessionRevoked(identity.userId, identity.sessionId)) {
+          if (req.url === '/v1/auth/logout') {
+            json(res, 200, { signed_out: true, scope: 'backend_session' });
+            return;
+          }
+          throw new ApiError(401, 'session_revoked');
+        }
+        if (req.url === '/v1/auth/bootstrap') {
+          const account = await deps.auth.provision(identity);
+          json(res, 200, { account, wallet: await deps.accounts.getWallet(account.id), mode });
+          return;
+        }
+      }
       const account = await deps.accounts.getAccount(identity.userId);
       if (!account || account.status !== 'active') throw new ApiError(403, 'account_disabled');
-      if (req.url === '/v1/me') {
-        json(res, 200, { account, mode: 'local-fake', capabilities: { paid_sessions: false, demo_answers: true } });
+      if (req.url === '/v1/auth/logout' && deps.auth && identity.sessionId) {
+        await deps.auth.revokeSession(identity.userId, identity.sessionId);
+        json(res, 200, { signed_out: true, scope: 'backend_session' });
+      } else if (req.url === '/v1/me') {
+        json(res, 200, { account, mode, capabilities: { paid_sessions: false, demo_answers: !deps.auth } });
       } else if (req.url === '/v1/wallet') {
         const wallet = await deps.accounts.getWallet(account.id);
         if (!wallet) throw new ApiError(503, 'wallet_unavailable');
-        json(res, 200, { ...wallet, simulated: true, server_time: new Date(deps.now()).toISOString() });
+        json(res, 200, { ...wallet, simulated: !deps.auth, server_time: new Date(deps.now()).toISOString() });
       } else {
         const question = await readQuestion(req);
         res.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' });
@@ -96,11 +124,15 @@ export function createLocalServer(deps: Dependencies) {
       }
     } catch (error) {
       if (res.destroyed) return;
-      const code = error instanceof ApiError ? error.code : 'internal_error';
+      const failure = error instanceof ApiError ? error : error instanceof AuthUnavailableError ?
+        new ApiError(503, 'auth_unavailable') : error instanceof AccountDisabledError ?
+          new ApiError(403, 'account_disabled') : error instanceof SessionRevokedError ?
+            new ApiError(401, 'session_revoked') : new ApiError(500, 'internal_error');
+      const code = failure.code;
       if (res.headersSent) {
         res.end(`event: failed\ndata: ${JSON.stringify({ code, request_id: requestId })}\n\n`);
       } else {
-        json(res, error instanceof ApiError ? error.status : 500, { error: { code, request_id: requestId } });
+        json(res, failure.status, { error: { code, request_id: requestId } });
       }
     }
   });

@@ -1,25 +1,41 @@
 import { createLocalServer } from './app.ts';
 import { createFakeDependencies } from './fakes.ts';
+import { SupabaseIdentityProvider } from './auth.ts';
+import { createLocalPool, PostgresAccounts } from './database.ts';
+import type { Dependencies } from './contracts.ts';
 
 // Fail closed: these fixtures have no production identity or billing enforcement.
-if (process.env.ASSISTANT_BACKEND_MODE !== 'local-fake' ||
+const mode = process.env.ASSISTANT_BACKEND_MODE;
+if (!['local-fake', 'local-supabase'].includes(mode ?? '') ||
     (process.env.NODE_ENV && process.env.NODE_ENV !== 'development' && process.env.NODE_ENV !== 'test')) {
-  throw new Error('Set ASSISTANT_BACKEND_MODE=local-fake; this server only supports local development.');
+  throw new Error('Set ASSISTANT_BACKEND_MODE; this server only supports local development.');
 }
 const port = Number(process.env.PORT ?? '8787');
 if (!Number.isInteger(port) || port < 1024 || port > 65535) throw new Error('PORT must be between 1024 and 65535.');
 
-const server = createLocalServer(createFakeDependencies());
+let pool: ReturnType<typeof createLocalPool> | undefined;
+let dependencies: Dependencies;
+if (mode === 'local-supabase') {
+  // Configure identity first so incomplete configuration cannot open DB connections.
+  const identity = new SupabaseIdentityProvider({ projectURL: process.env.SUPABASE_URL ?? '',
+    publishableKey: process.env.SUPABASE_PUBLISHABLE_KEY ?? '' });
+  pool = createLocalPool();
+  const accounts = new PostgresAccounts(pool);
+  dependencies = { identity, accounts, auth: accounts, now: Date.now,
+    answers: { async *stream() { throw new Error('Paid providers are disabled.'); } } };
+} else { dependencies = createFakeDependencies(); }
+const server = createLocalServer(dependencies);
 server.on('error', () => {
   console.error('Local backend could not listen. Check that PORT is available.');
   process.exitCode = 1;
+  void pool?.end();
 });
 server.listen(port, '127.0.0.1', () => {
-  console.log(`Local fake backend: http://127.0.0.1:${port} (no real login, billing or AI)`);
+  console.log(`Backend (${mode}): http://127.0.0.1:${port} (local development; paid AI/billing disabled)`);
 });
 for (const signal of ['SIGINT', 'SIGTERM'] as const) {
   process.once(signal, () => {
-    server.close();
+    server.close(() => { void pool?.end(); });
     server.closeAllConnections();
   });
 }

@@ -53,6 +53,12 @@ As of 2026-11-16: Part 2a is complete: local HTTP server, fake-provider tests,
 PostgreSQL migrations/account repository, database tests and static type checking.
 Hosted identity, billing and Mac integration remain. See PROGRESS.md.
 
+Additional 2026-11-16 progress: the backend portion of Part 2b is implemented:
+Supabase signed-token/current-user verification, atomic account/wallet creation
+and persisted backend logout. Local signature, HTTP and PostgreSQL tests cover it.
+Real Google/email OTP and Mac client flows remain pending project configuration
+and client integration. [Setup and exact scope](AUTH_SETUP.md).
+
 Session core precedes production provider access: a login proxy without billing
 enforcement is not ready for paid customers. Test with fake credits before money.
 

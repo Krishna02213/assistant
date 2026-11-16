@@ -10,13 +10,26 @@ export type Wallet = {
   reserved_seconds: number;
 };
 
+export type VerifiedIdentity = {
+  userId: string;
+  expiresAt: number;
+  email?: string;
+  sessionId?: string;
+};
+
 export interface IdentityProvider {
-  verify(token: string): Promise<{ userId: string; expiresAt: number } | null>;
+  verify(token: string): Promise<VerifiedIdentity | null>;
 }
 
 export interface AccountRepository {
   getAccount(userId: string): Promise<Account | null>;
   getWallet(userId: string): Promise<Wallet | null>;
+}
+
+export interface AuthRepository {
+  provision(identity: VerifiedIdentity): Promise<Account>;
+  isSessionRevoked(userId: string, sessionId: string): Promise<boolean>;
+  revokeSession(userId: string, sessionId: string): Promise<void>;
 }
 
 export interface AnswerProvider {
@@ -28,4 +41,5 @@ export type Dependencies = {
   accounts: AccountRepository;
   answers: AnswerProvider;
   now: () => number;
+  auth?: AuthRepository;
 };

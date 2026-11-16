@@ -5,6 +5,7 @@ import { request as httpRequest } from 'node:http';
 import { createLocalServer } from '../src/app.ts';
 import { createFakeDependencies } from '../src/fakes.ts';
 import type { Dependencies } from '../src/contracts.ts';
+import { AuthUnavailableError } from '../src/auth.ts';
 
 async function fixture(t: { after: (fn: () => Promise<void>) => void }, overrides: Partial<Dependencies> = {}) {
   const server = createLocalServer({ ...createFakeDependencies(), ...overrides });
@@ -120,6 +121,13 @@ test('internal failures do not expose provider secrets', async t => {
   assert(!text.includes('sensitive-provider-secret'));
 });
 
+test('authentication outage is reported as unavailable, with no fallback to fake identities', async t => {
+  const request = await fixture(t, { identity: { async verify() { throw new AuthUnavailableError(); } } });
+  const response = await request('/v1/me');
+  assert.equal(response.status, 503);
+  assert.equal((await response.json()).error.code, 'auth_unavailable');
+});
+
 test('provider stream failures have a terminal sanitized SSE error', async t => {
   const request = await fixture(t, { answers: { async *stream() { yield 'partial'; throw new Error('secret'); } } });
   const response = await request('/dev/answers', 'local-alice', {
@@ -140,4 +148,13 @@ test('server refuses missing local mode and production environment', () => {
     assert.notEqual(result.status, 0);
     assert.match(result.stderr, /only supports local development/);
   }
+});
+
+test('managed mode refuses incomplete configuration instead of starting a fake server', () => {
+  const result = spawnSync(process.execPath, ['src/server.ts'], { cwd: new URL('..', import.meta.url),
+    env: { ...process.env, NODE_ENV: 'test', ASSISTANT_BACKEND_MODE: 'local-supabase', SUPABASE_URL: '', SUPABASE_PUBLISHABLE_KEY: '' },
+    encoding: 'utf8', timeout: 5000 });
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /Set SUPABASE_URL/);
+  assert(!result.stdout.includes('Local fake'));
 });

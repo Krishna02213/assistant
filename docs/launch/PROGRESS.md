@@ -1,5 +1,43 @@
 # Launch work progress
 
+## 2026-11-16 — Next part: backend authentication and account provisioning
+
+User requested an additional day's part now. Completed the backend identity/account
+handoff slice, including Supabase ES256/RS256 JWT verification, configured issuer/
+audience/expiry/session checks and current confirmed provider-user lookup. JWT
+metadata cannot assign app roles. Authentication outages fail closed without
+falling back to fake identities.
+
+Added optional loopback-only `local-supabase` mode with PostgreSQL bootstrap,
+account/wallet reads and backend logout. Bootstrap atomically creates one customer
+account with one zero-default wallet, preserves existing balance/role, updates only
+verified email and rejects disabled accounts. A second migration persists session
+revocation, including against refreshed tokens with the same session ID. Concurrent
+provisioning/logout are serialized. Paid AI and `/dev` answers are disabled in
+managed mode; no Claude API calls were made.
+
+Verification: strict type checking, 20 offline/API/auth tests and 9 PostgreSQL
+integration tests passed (29 total). Tests generate ephemeral ES256 keys in memory;
+no test key/token is saved. Current-user responses are mocked. Covered forged/
+expired/wrong-issuer tokens, confirmation/status failures, provider outages, account
+creation rollback/concurrency, balance preservation, signed-token HTTP bootstrap,
+backend logout/replay rejection and RLS. No hosted auth endpoint was contacted.
+Migrations were applied locally; temporary test databases were removed and the
+development database was stopped after checks.
+
+No Supabase/Google configuration was found locally. A public project URL was
+requested while independent local work continued. [AUTH_SETUP.md](AUTH_SETUP.md)
+records required configuration and the tested contract. Real Google sign-in, OTP
+delivery, browser callbacks, client refresh, provider refresh-token signout,
+Keychain handling and account deletion are not yet implemented or verified; the
+whole Day 2 login milestone is not complete. The Mac app/Desktop installation is
+unchanged. No production deployment or real payment occurred.
+
+Next slice: implement the Mac login interface and provider flows, using a separate
+development build and the project's public configuration. Continue offline tests
+if configuration is pending. Preserve the Claude-call prohibition. This part is
+committed and pushed through the daily-work workflow after verification.
+
 ## 2026-11-16 — Private GitHub repository established
 
 Created [Krishna02213/assistant](https://github.com/Krishna02213/assistant) and verified it

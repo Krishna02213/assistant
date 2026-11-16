@@ -1,12 +1,13 @@
 # Assistant backend — local foundation
 
-This is Part 2a's local HTTP/streaming skeleton and PostgreSQL foundation. It does
-not connect to the Mac app yet. The HTTP server still uses simulated accounts,
-wallets and answers in memory; its state resets on restart. A separate tested
-PostgreSQL account repository and migration workflow are now available below.
-There is no real Google/OTP login, ledger, session billing, checkout or provider access.
-No customer funds or real credentials
-belong here. Demo answers are deliberately under `/dev`, outside the future paid
+This backend contains the local HTTP/streaming foundation and a verified Supabase
+identity handoff with PostgreSQL account provisioning. It does not connect to the
+Mac app yet. The default `local-fake` mode uses simulated accounts, wallets and
+answers in memory; its state resets on restart. Optional `local-supabase` mode
+requires project configuration and uses verified identities/persisted accounts.
+Google/OTP client flows, credit ledger, billing, checkout and AI provider access
+are not implemented. No customer funds belong in this local development setup.
+Demo answers are deliberately under `/dev`, outside the future paid
 session routes, and do not deduct even simulated credit.
 
 ## Run
@@ -43,8 +44,18 @@ Expected: health reports `local-fake`, Alice has 600 **simulated** seconds, and
 answers emit started/delta/completed SSE events explicitly marked simulated.
 Fixed tokens are public local test fixtures, not an authentication mechanism.
 `local-bob` has zero seconds; `local-disabled`, `local-expired` and `local-orphan`
-exercise access errors. Only `/v1/me`, `/v1/wallet`, `/health` and `/dev/answers`
-exist. SSE emits complete JSON events; consumers must handle chunk boundaries.
+exercise access errors. In fake mode only `/v1/me`, `/v1/wallet`, `/health` and
+`/dev/answers` exist. SSE emits complete JSON events; consumers must handle chunk boundaries.
+
+## Verified authentication handoff
+
+See [AUTH_SETUP.md](../docs/launch/AUTH_SETUP.md) for public project configuration,
+the bootstrap/logout contract, limits and remaining Google/email OTP setup.
+`local-supabase` mode disables all `/dev` answer routes and never falls back to fake
+tokens. It verifies signed tokens and the current confirmed provider user before
+provisioning one account/wallet. Login cannot assign roles, reset balances or revive
+disabled accounts. Backend logout persists a session-ID block, including for
+refreshed tokens. Provider signout and Mac Keychain integration are separate work.
 
 ## Verify
 
@@ -55,8 +66,9 @@ npm run check
 
 Tests use real ephemeral loopback HTTP servers and no external services. They cover
 identity failures, ownership, input limits, streamed responses/errors, fake balance
-stability, browser-origin/host rejection and refusal to run in production mode.
-No production metering or identity security is claimed by these fixture checks.
+stability, browser-origin/host rejection, refusal to run in production mode, real
+local JWT signature checks and mocked current-user verification. They make no live
+Google, email or Supabase requests; real project compatibility remains unverified.
 
 ## Local PostgreSQL
 
@@ -89,12 +101,13 @@ Wallets start at zero; balances cannot be negative. Database constraints enforce
 ownership references, valid roles/statuses and one wallet per account. Row-level
 security has no client policies, so unprivileged roles cannot read rows. The local
 owner bypasses RLS; before hosted integration, introduce a least-privilege backend
-role and an explicit provisioning flow. There is no direct customer database access.
+role. There is no direct customer database access.
 Do not insert real customers or money into this development database.
 
-`PostgresAccounts` provides parameterized reads by identity subject. It is tested
-against PostgreSQL but is not wired into the fake HTTP entry point. Account creation
-and atomic wallet/ledger mutation belong to the next authentication/billing slices.
+`PostgresAccounts` provides parameterized reads, transactional verified account
+provisioning and persistent session revocation. It is wired only into optional
+`local-supabase` mode. The second migration adds default-deny revoked-session
+storage. Wallet/ledger mutations and paid session enforcement remain future work.
 
 ## Extension points
 
@@ -103,9 +116,9 @@ streaming. `src/fakes.ts` implements local adapters. `src/app.ts` contains HTTP
 validation/routing and sanitized errors; `src/server.ts` owns local configuration
 and process lifecycle. No request body, credential or conversation is logged.
 
-Next: choose/configure managed authentication and introduce verified identity/account
-provisioning, then connect the Mac login UI. Type checks, migrations and database
-repository tests are available locally; paid sessions remain unimplemented.
+Next: configure the managed project and connect the Mac Google/email OTP login UI,
+callbacks, refresh and Keychain handling. Type checks, migrations and backend
+authentication tests are available locally; paid sessions remain unimplemented.
 Build real ledger/session authorization before replacing demo answers with Claude.
 Never enable fake tokens or `/dev/answers` in a production application.
 
