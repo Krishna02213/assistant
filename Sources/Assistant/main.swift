@@ -3,6 +3,36 @@ import Foundation
 
 let arguments = CommandLine.arguments
 
+// Preview entry points execute before any original session/key/provider setup.
+if arguments.contains("--account-selftest") || arguments.contains("--account-smoke") {
+    Task { @MainActor in
+        let code = arguments.contains("--account-smoke") ? await AccountPreviewTests.smoke() : await AccountPreviewTests.run()
+        exit(code)
+    }
+    RunLoop.main.run()
+    exit(1)
+}
+
+if arguments.contains("--selftest") {
+    exit(SelfTest.run())
+}
+
+if arguments.contains("--account-preview") || Bundle.main.object(forInfoDictionaryKey: "AssistantAccountPreview") as? Bool == true {
+    MainActor.assumeIsolated {
+        do {
+            let service = try PreviewBackendClient(endpoint: ProcessInfo.processInfo.environment["ASSISTANT_PREVIEW_BACKEND_URL"] ?? "http://127.0.0.1:8787")
+            let delegate = AccountPreviewDelegate(model: AccountPreviewModel(service: service))
+            let app = NSApplication.shared
+            app.delegate = delegate
+            withExtendedLifetime(delegate) { app.run() }
+        } catch {
+            print("Account preview requires a valid local backend URL.")
+            exit(1)
+        }
+    }
+    exit(0)
+}
+
 if let index = arguments.firstIndex(of: "--meeting-audio-check"), arguments.count > index + 1 {
     MainActor.assumeIsolated { MeetingAudioCheck.run(path: arguments[index + 1]) }
     exit(0)
@@ -11,10 +41,6 @@ if let index = arguments.firstIndex(of: "--meeting-audio-check"), arguments.coun
 if arguments.contains("--capture-exclusion-test") {
     MainActor.assumeIsolated { CaptureExclusionTest.run() }
     exit(0)
-}
-
-if arguments.contains("--selftest") {
-    exit(SelfTest.run())
 }
 
 // `--set-key anthropic|deepgram` saves the key from stdin to Keychain, so it never appears in process arguments.

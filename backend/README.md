@@ -116,7 +116,9 @@ streaming. `src/fakes.ts` implements local adapters. `src/app.ts` contains HTTP
 validation/routing and sanitized errors; `src/server.ts` owns local configuration
 and process lifecycle. No request body, credential or conversation is logged.
 
-Next: configure the managed project and connect the Mac Google/email OTP login UI,
+The [Mac account preview](../docs/launch/MAC_ACCOUNT_PREVIEW.md) can now exercise
+this server's local-fake mode without provider configuration.
+Next: configure the managed project and connect real Mac Google/email OTP login,
 callbacks, refresh and Keychain handling. Type checks, migrations and backend
 authentication tests are available locally; paid sessions remain unimplemented.
 Build real ledger/session authorization before replacing demo answers with Claude.

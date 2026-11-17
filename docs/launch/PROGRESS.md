@@ -1,5 +1,50 @@
 # Launch work progress
 
+## 2026-11-17 — Mac local account interface completed
+
+Owner confirmed there is no Supabase project and requested continued local work.
+Completed a separate Assistant Account Preview client: sample sign-in, validated
+account/balance display, refresh, empty-wallet state, safe connection/access errors,
+cancel, signout and account switching. Real Google/email-code buttons are explicitly
+unavailable until provider setup; no OAuth or OTP delivery is simulated as real.
+
+The preview accepts only loopback URLs, refuses redirects, uses an ephemeral
+session without cookie/credential/cache storage and requires local-fake responses
+matching the selected account. Logout cancels pending work and clears memory;
+late results cannot restore an old account. No Keychain, resume, preference or
+history storage is read or changed. The preview entry point does not instantiate
+the original SessionController or call paid APIs.
+
+Delivered a separately signed development bundle at
+`build/account-preview/Assistant Account Preview.app`, with its own identifier and
+CLI entry points. [Run/setup instructions](MAC_ACCOUNT_PREVIEW.md). The Desktop app
+and original build/Assistant.app were not replaced or installed over.
+
+Verification: 19/19 native account fixture checks, 5/5 Swift-to-local-backend smoke
+checks and 138/138 original offline self-tests passed. Actual native-window QA
+confirmed disabled real-sign-in controls, offline error, Alice 10-minute balance,
+refresh, signout and Bob's zero balance. During QA, fixed selftest dispatch so the
+preview bundle runs explicit offline tests before selecting its GUI entry point.
+The final UI-only cleanup removed an unreliable NSView bitmap snapshot helper;
+actual window screenshots were used for visual inspection. Existing account tests
+and smoke checks are independent of that helper.
+
+Build initially exposed an existing CLT mismatch: old private PackageDescription
+interfaces beside a newer public interface/library. The preview build script uses
+a workspace-only public-interface copy when this precise mismatch is detected.
+The current Swift 6.3.3 debug build passes; system tools and Package.swift were not
+modified. Other compiler/macOS configurations remain untested.
+
+No Claude calls, real sign-in, payments, captures or hosted deployment occurred.
+The preview and temporary local HTTP server were stopped after QA. Signed app
+bundle/screenshots remain ignored local build artifacts; all source/docs are pushed
+to the private repository through the daily-work workflow.
+
+Next slice: account-scoped local data and the backend credit/session ledger can
+advance with fixtures while provider configuration is unavailable. Real OAuth/OTP,
+refresh/Keychain integration, provider/backend signout and main-overlay entitlement
+still need implementation; the whole production login milestone is not complete.
+
 ## 2026-11-16 — Next part: backend authentication and account provisioning
 
 User requested an additional day's part now. Completed the backend identity/account

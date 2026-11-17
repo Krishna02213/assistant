@@ -2,7 +2,8 @@
 
 Implemented locally: signed access-token verification, confirmed provider-user
 lookup, atomic account/zero-wallet provisioning and persistent backend session
-revocation. The Mac app does not yet show login or collect OTPs. Real Google login,
+revocation. A [separate local Mac account preview](MAC_ACCOUNT_PREVIEW.md) now shows
+sample login/account states; the main overlay has no account gate or OTP entry yet. Real Google login,
 email delivery, refresh, Keychain storage and browser callbacks require the next
 client integration part and provider project configuration. Do not describe the
 whole login feature or Day 2 as finished.

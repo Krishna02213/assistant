@@ -59,6 +59,12 @@ and persisted backend logout. Local signature, HTTP and PostgreSQL tests cover i
 Real Google/email OTP and Mac client flows remain pending project configuration
 and client integration. [Setup and exact scope](AUTH_SETUP.md).
 
+2026-11-17: the owner chose continued local development without a Supabase project.
+A separate Mac account preview now exercises sample login, balance, refresh, errors,
+logout and account switching against the local fake backend. Native/UI verification
+passed. [Build and scope](MAC_ACCOUNT_PREVIEW.md). This is the local portion of Part
+3a; real provider flows, Keychain and main-overlay integration are not completed.
+
 Session core precedes production provider access: a login proxy without billing
 enforcement is not ready for paid customers. Test with fake credits before money.
 
