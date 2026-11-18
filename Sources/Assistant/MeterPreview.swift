@@ -183,6 +183,24 @@ final class PreviewMeterModel: ObservableObject {
         }
     }
 
+    // Hiding the workspace must interrupt a pending renewal, then read the
+    // authoritative version before pausing. A late renewal cannot restore it.
+    func suspend() async {
+        onInactive?()
+        heartbeat?.cancel(); heartbeat = nil
+        guard let persona, let service else { return }
+        await run({ current in
+            guard let value = try await service.currentMeter(persona) else { return nil }
+            guard current == self.generation else { throw CancellationError() }
+            if value.session.state == .active || value.session.state == .preparing {
+                return try await service.commandMeter(persona, id: value.session.id,
+                    action: value.session.state == .active ? .pause : .stop, key: UUID().uuidString,
+                    version: value.session.state == .active ? value.session.command_version : nil)
+            }
+            return value
+        }, interrupt: true)
+    }
+
     func act(_ action: PreviewMeterAction) async {
         if action == .pause || action == .stop { onInactive?() }
         guard let persona, let service, let value = snapshot,

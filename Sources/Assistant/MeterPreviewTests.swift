@@ -111,6 +111,25 @@ enum MeterPreviewTests {
         await old.value
         check(delayedModel.snapshot == nil && !delayedModel.isEnabled, "late heartbeat cannot restore a signed-out meter")
 
+        let hidden = TestMeterService()
+        let hiddenModel = PreviewMeterModel(service: hidden, automaticHeartbeat: false)
+        await hiddenModel.attach(.alice, enabled: true)
+        await hiddenModel.start()
+        hidden.delayHeartbeat = true
+        let renewal = Task { await hiddenModel.act(.heartbeat) }
+        await hidden.waitForHeartbeat()
+        await hiddenModel.suspend()
+        check(hiddenModel.snapshot?.session.state == .paused && !hiddenModel.isBusy, "hide interrupts pending renewal and pauses")
+        hidden.finishHeartbeat()
+        await renewal.value
+        check(hiddenModel.snapshot?.session.state == .paused, "late renewal cannot undo hide pause")
+        await hiddenModel.act(.resume)
+        hidden.failNext = true
+        await hiddenModel.suspend()
+        check(hiddenModel.needsRecovery && hiddenModel.activeAnswerContext == nil,
+              "failed hide pause blocks work until recovery")
+        _ = await hiddenModel.detach()
+
         do { _ = try fixture(.active).validated(for: .bob); check(false, "reject other account meter") }
         catch { check(true, "reject other account meter") }
         do { _ = try fixture(.active).validated(for: .alice); check(true, "accept bounded local meter") }

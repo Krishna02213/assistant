@@ -103,3 +103,11 @@ Ask test question requires an active local-ledger session. Pause/Stop cancels ou
 Cancel response does not pause the timer. Logout clears the question and response.
 Run the preview executable with `--answer-smoke` for the local integration check.
 See [metered answer scope and limits](METERED_ANSWERS.md). Real AI remains disabled.
+
+## Floating assistant workspace
+
+In a local-ledger sample account, select **Open assistant workspace**. The floating
+window shares the account timer and guarded simulated stream. It adds typed Return
+submission, previous/next answers (20 in memory), text size and Clear history.
+Hide or close pauses; closing the account window quits and settles. Signout clears
+all question/answer memory. [Behavior and remaining work](METERED_WORKSPACE.md).

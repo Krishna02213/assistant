@@ -114,6 +114,13 @@ protocol PreviewAnswerService {
 
 @MainActor
 final class PreviewAnswerModel: ObservableObject {
+    struct Record {
+        let question: String
+        let text: String
+    }
+    // Memory only, capped at 20 answers including the current response.
+    @Published private(set) var history: [Record] = []
+    @Published private(set) var selectedAnswer = 0
     @Published var question = ""
     @Published private(set) var submittedQuestion = ""
     @Published private(set) var text = ""
@@ -125,6 +132,18 @@ final class PreviewAnswerModel: ObservableObject {
 
     init(service: (any PreviewAnswerService)?) { self.service = service }
 
+    var answerCount: Int { history.count + (submittedQuestion.isEmpty ? 0 : 1) }
+    var displayedCard: AnswerCard? {
+        if history.indices.contains(selectedAnswer) {
+            let record = history[selectedAnswer]
+            return AnswerCard(question: record.question, text: record.text, isStreaming: false)
+        }
+        guard !submittedQuestion.isEmpty else { return nil }
+        return AnswerCard(question: submittedQuestion, text: text, isStreaming: isStreaming)
+    }
+    func previous() { selectedAnswer = max(0, selectedAnswer - 1) }
+    func next() { selectedAnswer = min(max(0, answerCount - 1), selectedAnswer + 1) }
+
     func ask(context: (PreviewPersona, PreviewMeterSession)?) async {
         guard !isStreaming else { return }
         guard let (persona, session) = context, session.state == .active, let service else {
@@ -133,6 +152,11 @@ final class PreviewAnswerModel: ObservableObject {
         }
         let input = question.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !input.isEmpty, input.count <= 4000 else { message = "Enter a question of up to 4,000 characters."; return }
+        if !submittedQuestion.isEmpty {
+            history.append(Record(question: submittedQuestion, text: text))
+            if history.count > 19 { history.removeFirst(history.count - 19) }
+        }
+        selectedAnswer = history.count
         generation += 1
         let current = generation
         text = ""; submittedQuestion = input; message = nil; isStreaming = true
@@ -175,5 +199,6 @@ final class PreviewAnswerModel: ObservableObject {
     func clear() {
         generation += 1; task?.cancel(); task = nil; isStreaming = false
         question = ""; submittedQuestion = ""; text = ""; message = nil
+        history = []; selectedAnswer = 0
     }
 }

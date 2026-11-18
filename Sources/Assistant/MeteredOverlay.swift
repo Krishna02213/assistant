@@ -1,0 +1,137 @@
+import AppKit
+import SwiftUI
+
+// Uses only the account preview's backend adapters. Never creates SessionController.
+struct MeteredOverlayView: View {
+    @ObservedObject var account: AccountPreviewModel
+    @ObservedObject var meter: PreviewMeterModel
+    @ObservedObject var answers: PreviewAnswerModel
+    let close: () -> Void
+    @State private var fontSize = 14.0
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Label("Assistant", systemImage: "waveform.circle.fill").font(.headline)
+                Spacer()
+                Text("SIMULATED").font(.caption.bold()).foregroundStyle(.teal)
+                Button("Pause & hide", action: close)
+            }
+            Text(account.snapshot?.account.email ?? "Signed out").font(.caption).foregroundStyle(.secondary)
+            TimelineView(.periodic(from: .now, by: 1)) { _ in
+                HStack {
+                    Text(meter.needsRecovery ? "Recovery needed" : (meter.snapshot?.session.state.title ?? "Ready"))
+                    Spacer()
+                    let seconds = meter.remainingSeconds() ?? account.snapshot.map { $0.wallet.available_seconds + $0.wallet.reserved_seconds } ?? 0
+                    Text("\(seconds / 60)m \(seconds % 60)s remaining").monospacedDigit()
+                }.font(.callout)
+            }
+            HStack {
+                if meter.snapshot?.session.state.isOpen == true {
+                    if meter.snapshot?.session.state == .paused {
+                        Button("Resume") { Task { await meter.act(.resume) } }.disabled(meter.isBusy || meter.needsRecovery)
+                    } else {
+                        Button("Pause") { Task { await meter.act(.pause) } }.disabled(meter.isBusy || meter.needsRecovery)
+                    }
+                    Button("Stop") { Task { await meter.act(.stop) } }.disabled(meter.isBusy)
+                } else {
+                    Button("Start test session") { Task { await meter.start() } }
+                        .disabled(meter.isBusy || meter.needsRecovery || !meter.isEnabled ||
+                                  (meter.remainingSeconds() ?? account.snapshot?.wallet.available_seconds ?? 0) <= 0)
+                }
+                if meter.needsRecovery {
+                    Button("Recover") { Task { await meter.recover() } }.disabled(meter.isBusy)
+                }
+                Spacer()
+                Button { answers.previous() } label: { Image(systemName: "chevron.left") }
+                    .accessibilityLabel("Previous answer").disabled(answers.selectedAnswer == 0)
+                Text(answers.answerCount == 0 ? "0 / 0" : "\(answers.selectedAnswer + 1) / \(answers.answerCount)")
+                    .font(.caption).monospacedDigit()
+                Button { answers.next() } label: { Image(systemName: "chevron.right") }
+                    .accessibilityLabel("Next answer").disabled(answers.selectedAnswer >= answers.answerCount - 1)
+            }
+            Divider()
+            ScrollView {
+                if let card = answers.displayedCard {
+                    CardView(card: card, fontSize: fontSize).frame(maxWidth: .infinity, alignment: .leading)
+                } else {
+                    Text("Start a test session, then type a question below.")
+                        .foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
+                }
+            }.frame(maxWidth: .infinity, maxHeight: .infinity)
+            if let message = answers.message ?? meter.message {
+                Text(message).font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+            }
+            HStack {
+                TextField("Type a test question…", text: $answers.question)
+                    .accessibilityLabel("Overlay question")
+                    .onSubmit(ask)
+                Button("Ask", action: ask)
+                    .disabled(answers.isStreaming || meter.activeAnswerContext == nil || answers.question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                if answers.isStreaming { Button("Cancel", action: answers.cancel) }
+            }
+            HStack {
+                Text("Text size").font(.caption)
+                Slider(value: $fontSize, in: 12...22, step: 1).frame(width: 100).accessibilityLabel("Answer text size")
+                Spacer()
+                Button("Clear history") { answers.clear() }
+            }
+            Text("Test minutes run until paused or stopped. Hide pauses; Clear history only clears text. Audio and screen capture are not connected.")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(18).frame(minWidth: 480, minHeight: 480)
+        .background(.regularMaterial)
+    }
+
+    private func ask() {
+        // Return and button actions use the same gate, including while renewing.
+        guard !answers.isStreaming, let context = meter.activeAnswerContext else { return }
+        Task { await answers.ask(context: context) }
+    }
+}
+
+@MainActor
+final class MeteredOverlayController: NSObject, NSWindowDelegate {
+    private let model: AccountPreviewModel
+    private var panel: OverlayPanel?
+
+    init(model: AccountPreviewModel) { self.model = model }
+
+    func show() {
+        guard model.snapshot?.meteringAvailable == true else { return }
+        if panel == nil {
+            let value = OverlayPanel(contentRect: NSRect(x: 0, y: 0, width: 560, height: 640),
+                                     styleMask: [.titled, .closable, .resizable, .nonactivatingPanel],
+                                     backing: .buffered, defer: false)
+            value.title = "Assistant — Metered Preview"
+            value.level = .floating
+            value.hidesOnDeactivate = false
+            value.isReleasedWhenClosed = false
+            value.minSize = NSSize(width: 500, height: 520)
+            value.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+            value.delegate = self
+            value.contentView = NSHostingView(rootView: MeteredOverlayView(account: model, meter: model.meter,
+                answers: model.answers, close: { [weak self] in self?.pauseAndHide() }))
+            value.center()
+            panel = value
+        }
+        panel?.makeKeyAndOrderFront(nil)
+    }
+
+    func pauseAndHide() {
+        model.answers.cancel()
+        panel?.orderOut(nil)
+        let accountID = model.snapshot?.account.id
+        Task {
+            guard accountID != nil, model.snapshot?.account.id == accountID else { return }
+            await model.meter.suspend()
+        }
+    }
+
+    func dismissForAccountChange() {
+        // Logout/switch clears memory and settles the session in AccountPreviewModel.
+        panel?.orderOut(nil)
+    }
+
+    func windowShouldClose(_ sender: NSWindow) -> Bool { pauseAndHide(); return false }
+}

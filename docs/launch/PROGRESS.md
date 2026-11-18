@@ -1,5 +1,34 @@
 # Launch work progress
 
+## 2026-11-18 — Floating metered workspace completed
+
+Added a floating, resizable assistant workspace to the separate account preview.
+It shares the account's backend answer adapter, timer and question state; it never
+constructs the legacy SessionController or accesses personal keys/files. The
+existing Short/Detailed/Notes card renders streamed simulated answers. Button and
+Return submissions require the same active lease. Added previous/next navigation,
+in-memory history bounded to 20 answers, adjustable answer text size and clear.
+Logout/account switching clears the entire history and hides the workspace.
+
+Closing/hiding pauses through a server-state read, interrupting pending renewals.
+A stale renewal cannot restore the local active state. Failed suspension stops
+renewals, blocks asking and exposes recovery in the account window. An uncertain
+server lease can still bill until its existing expiry (at most 15 seconds).
+Closing the account window settles and quits all preview windows. Added the Mac
+Edit menu after visible QA exposed missing Select All shortcuts.
+
+Verification: preview build, 57 native account/meter/answer checks and all 138
+original offline checks passed. Native HTTP smoke passed a simulated answer and
+workspace-hide cancellation. Visible QA confirmed formatted answers, navigation,
+Return's inactive gate, Select All replacement, pause on both hide and close,
+cleared input after signout/re-sign-in, and account-window quit. Original installed
+app executable hash remains unchanged. Local test services were stopped afterward.
+No Claude/API provider call, real payment, capture or deployment occurred.
+
+Next: account-scoped resume/job/history storage and explicit legacy import, then
+remaining guarded AI/audio adapters. Real auth, payment, website and release setup
+remain launch requirements. [Workspace scope](METERED_WORKSPACE.md).
+
 ## 2026-11-18 — Credit-gated simulated answers completed
 
 Added a typed-question stream in the separate Mac preview using the existing

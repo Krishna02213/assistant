@@ -1,9 +1,11 @@
 import AppKit
+import Combine
 import SwiftUI
 
 struct AccountPreviewView: View {
     @ObservedObject var model: AccountPreviewModel
     @State private var persona: PreviewPersona = .alice
+    var openWorkspace: () -> Void = {}
 
     var body: some View {
         ScrollView {
@@ -28,6 +30,8 @@ struct AccountPreviewView: View {
                     Divider()
                     PreviewMeterPanel(meter: model.meter, account: snapshot)
                     if snapshot.meteringAvailable {
+                        Button("Open assistant workspace", action: openWorkspace)
+                            .buttonStyle(.borderedProminent).tint(.teal)
                         PreviewAnswerPanel(meter: model.meter, answers: model.answers)
                     }
                     HStack {
@@ -74,10 +78,12 @@ struct AccountPreviewView: View {
 }
 
 @MainActor
-final class AccountPreviewDelegate: NSObject, NSApplicationDelegate {
+final class AccountPreviewDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let model: AccountPreviewModel
     private var window: NSWindow?
     private var terminating = false
+    private var overlay: MeteredOverlayController?
+    private var accountObserver: AnyCancellable?
 
     init(model: AccountPreviewModel) { self.model = model }
 
@@ -89,12 +95,27 @@ final class AccountPreviewDelegate: NSObject, NSApplicationDelegate {
         appMenu.addItem(NSMenuItem(title: "Quit Account Preview", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
         appItem.submenu = appMenu
         menu.addItem(appItem)
+        let editMenu = NSMenu(title: "Edit")
+        editMenu.addItem(NSMenuItem(title: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x"))
+        editMenu.addItem(NSMenuItem(title: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c"))
+        editMenu.addItem(NSMenuItem(title: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v"))
+        editMenu.addItem(NSMenuItem(title: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a"))
+        let editItem = NSMenuItem()
+        editItem.submenu = editMenu
+        menu.addItem(editItem)
         NSApp.mainMenu = menu
         let panel = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 780),
                              styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
         panel.title = "Assistant — Account Preview"
         panel.isReleasedWhenClosed = false
-        panel.contentView = NSHostingView(rootView: AccountPreviewView(model: model))
+        panel.delegate = self
+        let workspace = MeteredOverlayController(model: model)
+        overlay = workspace
+        accountObserver = model.$snapshot.sink { [weak workspace] value in
+            if value == nil { workspace?.dismissForAccountChange() }
+        }
+        panel.contentView = NSHostingView(rootView: AccountPreviewView(model: model,
+            openWorkspace: { [weak workspace] in workspace?.show() }))
         panel.center()
         panel.makeKeyAndOrderFront(nil)
         window = panel
@@ -106,9 +127,15 @@ final class AccountPreviewDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 
+    func windowShouldClose(_ sender: NSWindow) -> Bool {
+        NSApp.terminate(nil) // Close every preview window and settle even if the overlay is visible.
+        return false
+    }
+
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard !terminating else { return .terminateLater }
         terminating = true
+        overlay?.dismissForAccountChange()
         Task { await model.logout(); NSApp.reply(toApplicationShouldTerminate: true) }
         return .terminateLater
     }

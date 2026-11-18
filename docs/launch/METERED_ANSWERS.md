@@ -52,7 +52,8 @@ is respected, errors are sanitized, and lost-server request slots can expire.
 ## Remaining integration
 
 Real provider readiness, abort, token/cache/image budgets and cost checks require
-explicit Claude authorization before live testing. Audio, classification, drafts,
-screenshots and summaries still need guarded adapters and main-overlay integration.
+explicit Claude authorization before live testing. The floating metered workspace now shares this typed-question flow; see
+[METERED_WORKSPACE.md](METERED_WORKSPACE.md). Audio, classification, drafts,
+screenshots and summaries still need guarded adapters.
 Real login, payments, production roles, retention/deletion, website and signing
 remain separate launch gates. Confirm failure/refund behavior before real charging.

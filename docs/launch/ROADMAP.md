@@ -131,3 +131,8 @@ request deduplication, per-user/session limits and lifecycle cancellation. Exist
 answer-card formatting is reused. This is a local typed-question slice of guarded
 provider integration; real Claude/audio and the main overlay remain pending.
 [Details](METERED_ANSWERS.md).
+
+Additional 2026-11-18 completion: a floating assistant workspace now shares the
+preview's metered typed-answer flow, bounded memory history and lifecycle cleanup.
+This is partial Mac integration; legacy audio/OCR/AI features and per-account
+persistent files still need adapters. [Exact scope](METERED_WORKSPACE.md).

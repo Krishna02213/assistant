@@ -77,6 +77,21 @@ enum AnswerPreviewTests {
         let context = (PreviewPersona.alice, MeterPreviewTests.fixture(.active).session)
         await model.ask(context: context)
         check(model.text == "new reply" && model.message == nil && !model.isStreaming, "complete answer renders")
+        model.question = "Second question"
+        await model.ask(context: context)
+        model.previous()
+        check(model.answerCount == 2 && model.displayedCard?.question == "Test question", "history preserves previous question")
+        model.next()
+        check(model.displayedCard?.question == "Second question" && model.selectedAnswer == 1, "history returns to latest answer")
+        for index in 0..<22 {
+            model.question = "Bounded question \(index)"
+            await model.ask(context: context)
+        }
+        check(model.answerCount == 20 && model.history.count == 19 && model.selectedAnswer == 19,
+              "history bounded to twenty answers")
+        model.clear()
+        check(model.answerCount == 0 && model.displayedCard == nil && model.history.isEmpty, "clear removes complete history")
+        model.question = "Truncated question"
         service.truncated = true
         await model.ask(context: context)
         check(model.message != nil && !model.isStreaming, "missing terminal is not success")
@@ -90,7 +105,7 @@ enum AnswerPreviewTests {
         delayed.continuation?.yield(.delta("late old response"))
         delayed.continuation?.finish()
         await old.value
-        check(switched.text.isEmpty && switched.question.isEmpty && switched.message == nil,
+        check(switched.text.isEmpty && switched.question.isEmpty && switched.message == nil && switched.answerCount == 0,
               "logout/account switch clears input and blocks late response")
         check(PreviewAnswerError.serverCode("private-provider-detail").localizedDescription.contains("private-provider-detail") == false,
               "unrecognized server error is sanitized")
@@ -121,11 +136,11 @@ enum AnswerPreviewTests {
             let pending = Task { await answer.ask(context: meter.activeAnswerContext) }
             stage = "pause cancellation"
             try await Task.sleep(for: .milliseconds(200))
-            await meter.act(.pause)
+            await meter.suspend()
             await pending.value
             guard !answer.isStreaming, meter.snapshot?.session.state == .paused else { throw PreviewAnswerError.invalidResponse }
             await meter.act(.stop)
-            print("Native answer smoke passed: metered simulated answer and pause cancellation; no Claude calls.")
+            print("Native answer smoke passed: metered simulated answer and workspace-hide cancellation; no Claude calls.")
         } catch {
             print("FAIL: native answer smoke at \(stage): \(answer.message ?? meter.message ?? "invalid local result")")
             code = 1
