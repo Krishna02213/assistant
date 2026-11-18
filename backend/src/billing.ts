@@ -12,6 +12,7 @@ export type MeteredSession = {
   id: string; user_id: string;
   state: 'preparing' | 'active' | 'paused' | 'stopped' | 'expired' | 'exhausted';
   active_ms: number; charged_seconds: number; reserved_seconds: number;
+  command_version: number;
   last_metered_ms: number | null; lease_expires_ms: number | null;
 };
 export type BillingSnapshot = { session: MeteredSession; wallet: Wallet; server_time_ms: number; simulated_services: true };
@@ -84,9 +85,9 @@ export class PostgresBilling {
 
   private async save(context: Context, value: MeteredSession) {
     await context.client.query(`UPDATE assistant.billing_sessions SET state=$3,active_ms=$4,charged_seconds=$5,
-      reserved_seconds=$6,last_metered_ms=$7,lease_expires_ms=$8 WHERE id=$1 AND user_id=$2`,
+      reserved_seconds=$6,last_metered_ms=$7,lease_expires_ms=$8,command_version=$9 WHERE id=$1 AND user_id=$2`,
       [value.id, context.userId, value.state, value.active_ms, value.charged_seconds,
-        value.reserved_seconds, value.last_metered_ms, value.lease_expires_ms]);
+        value.reserved_seconds, value.last_metered_ms, value.lease_expires_ms, value.command_version]);
   }
 
   private async consume(context: Context, value: MeteredSession, final: boolean) {
@@ -170,9 +171,12 @@ export class PostgresBilling {
     }), false, authSessionId);
   }
 
-  async act(userId: string, id: string, action: SessionAction, key: string, authSessionId?: string): Promise<BillingSnapshot> {
-    return this.transaction(userId, context => this.once(context, key, { id, action }, async () => {
+  async act(userId: string, id: string, action: SessionAction, key: string, authSessionId?: string, expectedVersion?: number): Promise<BillingSnapshot> {
+    // Preserve pre-version payload hashes for unversioned safety-stop retries.
+    const payload = expectedVersion === undefined ? { id, action } : { id, action, expectedVersion };
+    return this.transaction(userId, context => this.once(context, key, payload, async () => {
       const value = await this.session(context, id);
+      if (expectedVersion !== undefined && expectedVersion !== value.command_version) throw new BillingError(409, 'session_version_conflict');
       await this.settle(context, value);
       if (!open.includes(value.state)) return this.snapshot(context, value);
       if (action === 'activate' || action === 'resume') {
@@ -193,6 +197,7 @@ export class PostgresBilling {
         await this.release(context, value);
         value.state = 'stopped'; value.lease_expires_ms = null; value.last_metered_ms = null;
       }
+      value.command_version += 1;
       await this.save(context, value);
       return this.snapshot(context, value);
     }), false, authSessionId);
@@ -226,6 +231,7 @@ export class PostgresBilling {
         await this.consume(context, value, true);
         await this.release(context, value);
         value.state = 'stopped'; value.lease_expires_ms = null; value.last_metered_ms = null;
+        value.command_version += 1;
         await this.save(context, value);
       }
     }, true);

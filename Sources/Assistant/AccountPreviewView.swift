@@ -25,15 +25,11 @@ struct AccountPreviewView: View {
                         .font(.headline)
                     Text(snapshot.account.email).textSelection(.enabled)
                     Divider()
-                    Text("Sample time available").font(.callout).foregroundStyle(.secondary)
-                    Text(snapshot.wallet.formattedBalance).font(.system(size: 36, weight: .semibold, design: .rounded))
-                    Text(snapshot.wallet.available_seconds == 0 ? "This sample wallet is empty. Real top-ups are coming later." :
-                            "These are simulated minutes. This preview does not consume them.")
-                        .font(.callout).foregroundStyle(.secondary)
+                    PreviewMeterPanel(meter: model.meter, account: snapshot)
                     HStack {
-                        Button("Refresh balance") { Task { await model.refresh() } }
+                        Button("Refresh balance") { Task { await model.refresh() } }.disabled(model.isBusy)
                         Spacer()
-                        Button("Sign out", role: .destructive, action: model.logout)
+                        Button("Sign out", role: .destructive) { Task { await model.logout() } }
                     }
                 }
                 .padding(20).background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 14))
@@ -57,7 +53,7 @@ struct AccountPreviewView: View {
             }
             if model.isBusy {
                 HStack { ProgressView().controlSize(.small); Text("Connecting to local backend…").font(.callout) }
-                Button("Cancel", action: model.logout)
+                Button("Cancel") { Task { await model.logout() } }
             }
             if let message = model.message {
                 Label(message, systemImage: "exclamationmark.triangle")
@@ -68,7 +64,7 @@ struct AccountPreviewView: View {
             Label("Your interview overlay, saved keys and personal files are separate from this preview.", systemImage: "lock.shield")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
-        .padding(30).frame(width: 520, height: 650).buttonStyle(.bordered)
+        .padding(30).frame(width: 540, height: 780).buttonStyle(.bordered)
     }
 }
 
@@ -76,6 +72,7 @@ struct AccountPreviewView: View {
 final class AccountPreviewDelegate: NSObject, NSApplicationDelegate {
     private let model: AccountPreviewModel
     private var window: NSWindow?
+    private var terminating = false
 
     init(model: AccountPreviewModel) { self.model = model }
 
@@ -88,7 +85,7 @@ final class AccountPreviewDelegate: NSObject, NSApplicationDelegate {
         appItem.submenu = appMenu
         menu.addItem(appItem)
         NSApp.mainMenu = menu
-        let panel = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 520, height: 650),
+        let panel = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 540, height: 780),
                              styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
         panel.title = "Assistant — Account Preview"
         panel.isReleasedWhenClosed = false
@@ -104,4 +101,78 @@ final class AccountPreviewDelegate: NSObject, NSApplicationDelegate {
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
 
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard !terminating else { return .terminateLater }
+        terminating = true
+        Task { await model.logout(); NSApp.reply(toApplicationShouldTerminate: true) }
+        return .terminateLater
+    }
+
+}
+
+private struct PreviewMeterPanel: View {
+    @ObservedObject var meter: PreviewMeterModel
+    let account: PreviewAccountSnapshot
+
+    private func time(_ seconds: Int) -> String { "\(max(0, seconds) / 60)m \(max(0, seconds) % 60)s" }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(account.meteringAvailable ? "Test time remaining" : "Sample time available")
+                .font(.callout).foregroundStyle(.secondary)
+            TimelineView(.periodic(from: .now, by: 1)) { _ in
+                Text(time(meter.remainingSeconds() ?? (account.wallet.available_seconds + account.wallet.reserved_seconds)))
+                    .font(.system(size: 36, weight: .semibold, design: .rounded)).monospacedDigit()
+            }
+            if account.meteringAvailable {
+                Text("Local sessions consume test minutes. Real AI and subscription payments are not connected.")
+                    .font(.callout).foregroundStyle(.secondary)
+                if let value = meter.snapshot {
+                    HStack {
+                        Label(meter.needsRecovery ? "Recovery needed" : value.session.state.title,
+                              systemImage: value.session.state == .active && !meter.needsRecovery ? "timer" : "pause.circle")
+                        Spacer()
+                        TimelineView(.periodic(from: .now, by: 1)) { _ in
+                            Text("Elapsed \(time(meter.estimatedActiveMilliseconds() / 1000))").monospacedDigit()
+                        }
+                    }.font(.callout)
+                    if !value.session.state.isOpen {
+                        Text("Final charge: \(value.session.charged_seconds)s of test time.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                HStack {
+                    if meter.snapshot?.session.state.isOpen == true {
+                        if meter.snapshot?.session.state == .paused {
+                            Button("Resume") { Task { await meter.act(.resume) } }
+                                .disabled(meter.isBusy || meter.needsRecovery)
+                        } else if meter.snapshot?.session.state == .active {
+                            Button("Pause") { Task { await meter.act(.pause) } }
+                                .disabled(meter.isBusy || meter.needsRecovery)
+                        }
+                        Button("Stop session") { Task { await meter.act(.stop) } }
+                    } else {
+                        Button("Start test session") { Task { await meter.start() } }
+                            .buttonStyle(.borderedProminent).tint(.teal)
+                            .disabled(meter.isBusy || meter.needsRecovery || !meter.isEnabled ||
+                                      (meter.snapshot?.wallet.total ?? account.wallet.available_seconds) <= 0)
+                    }
+                    if meter.needsRecovery {
+                        Button("Recover session") { Task { await meter.recover() } }.disabled(meter.isBusy)
+                    }
+                    if meter.isBusy { ProgressView().controlSize(.small) }
+                }
+                if let message = meter.message {
+                    Text(message).font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                }
+                if meter.needsRecovery {
+                    Text("Renewals stopped. An unconfirmed running lease can last up to 15 seconds. Recover before resuming.")
+                        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+            } else {
+                Text("These are static sample minutes. Start the local-ledger backend to test session timing.")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
+        }
+    }
 }

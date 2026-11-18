@@ -106,7 +106,7 @@ enum AccountPreviewTests {
         let model = AccountPreviewModel(service: gate)
         let delayed = Task { await model.signIn(.alice) }
         await gate.waitUntilStarted()
-        model.logout()
+        await model.logout()
         gate.finish()
         await delayed.value
         check(model.snapshot == nil && !model.isBusy && model.message == nil, "logout blocks late sign-in completion")
@@ -120,7 +120,7 @@ enum AccountPreviewTests {
         await oldLogin.value
         check(switched.snapshot?.account.id == "bob" && switched.snapshot?.wallet.available_seconds == 0,
               "older account response cannot replace current account")
-        switched.logout()
+        await switched.logout()
         check(switched.snapshot == nil && !switched.isBusy, "signout clears account and balance")
         print("Account preview: \(total - failures)/\(total) checks passed")
         return failures == 0 ? 0 : 1
@@ -138,7 +138,7 @@ enum AccountPreviewTests {
             guard model.snapshot?.wallet.available_seconds == 0, model.snapshot?.account.id == "bob" else {
                 print("FAIL: account switch"); return 1
             }
-            model.logout()
+            await model.logout()
             guard model.snapshot == nil else { print("FAIL: logout"); return 1 }
             await model.signIn(.disabled)
             guard model.snapshot == nil, model.message != nil else { print("FAIL: disabled account"); return 1 }

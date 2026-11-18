@@ -1,18 +1,22 @@
-# Mac account preview — local client slice
+# Mac account and timer preview
 
-The owner chose to continue without a Supabase project. This separate development
-app exercises the Mac account UI against the existing `local-fake` backend. It
-does not replace the Desktop app or connect its interview overlay to accounts yet.
-It does not provide real Google/email OTP login, purchases or paid sessions.
+The separate development app supports static `local-fake` accounts and persistent
+`local-ledger` accounts with timed sessions. The owner chose local development
+without a Supabase project. Real Google/email OTP, payments and AI are not connected.
+The installed Desktop app and its interview overlay remain unchanged.
 
-## Build and open
+## Run the persistent preview
 
 From the project root, start the backend in one terminal:
 
 ```sh
 cd backend
 npm ci
-ASSISTANT_BACKEND_MODE=local-fake npm start
+npm run db:up
+export ASSISTANT_DATABASE_URL='postgresql://assistant_local:assistant_local_dev@127.0.0.1:55432/assistant_local'
+npm run db:migrate
+npm run db:seed
+ASSISTANT_BACKEND_MODE=local-ledger npm start
 ```
 
 In another terminal at the project root:
@@ -22,64 +26,72 @@ scripts/build-account-preview.sh
 open 'build/account-preview/Assistant Account Preview.app'
 ```
 
-Choose Alice (600 sample seconds), Bob (zero), or the disabled-account fixture.
-Open the sample account, refresh the balance, sign out and switch accounts. Stop
-the backend to try the connection error. Cancel clears pending state; late replies
-cannot sign the user back in or replace a newly selected account.
+Choose Alice (a once-only 600-second grant minus previous usage), Bob (empty), or
+the disabled fixture. Start, pause, resume and stop a test session. Refresh and
+signout remain available. The UI shows remaining test time, elapsed time and final
+rounded charge. No real payment, provider call or capture occurs.
 
-Google/email-code buttons explain the pending provider setup and are unavailable.
-They do not pretend to run OAuth or send an email. Every balance is labeled sample
-data. There is no credit consumption, top-up or microphone/screen capture in this
-entry point. A zero wallet still allows account viewing and signout.
+The client renews a running lease every four seconds. Display estimates use uptime;
+server time, reservations and cumulative settlement decide actual usage. Active
+leases last at most 15 seconds without renewal. On connection failure, renewals
+stop and Recover session fetches authoritative state. On reopening, a restored
+active session is paused, requiring explicit Resume; orphaned preparation is stopped.
+Paused sessions do not bill, though one fractional second can remain reserved.
 
-The build is ad-hoc signed as `local.assistant.accountpreview`, with its own name and
-entry point. It has no capture-permission descriptions and is not a distribution
-artifact. The build script never invokes install.sh, opens Assistant or replaces
-`build/Assistant.app`. On the observed CLT interface mismatch, it uses a workspace
-copy of matching public manifest interfaces; it does not modify system tools.
+Signout and quit attempt to stop a known open session. Failed cleanup is not shown
+as confirmed: the user is told to recover on next sign-in. A disconnected active
+lease expires; a paused fractional reservation remains until recovery/settlement.
+Late replies cannot restore a signed-out meter or overwrite a newer account.
+Distinct stale commands are rejected using the server command version; safety stop
+is unversioned, and uncertain operations use recovery rather than blind resubmission.
+
+For the earlier static account experience, run `local-fake` instead. It needs no
+DB and does not consume minutes. The Google/email-code buttons stay unavailable
+until provider setup. An empty wallet disables Start but permits viewing and signout.
 
 ## Configuration and isolation
 
-Default backend: `http://127.0.0.1:8787`. To use another local port, run the preview
-executable with `ASSISTANT_PREVIEW_BACKEND_URL` set to that loopback URL. Validation
-rejects remote hosts, credentials, paths, query strings and fragments. Redirects
-are refused so fixture tokens cannot be forwarded to another host.
+Default endpoint: `http://127.0.0.1:8787`. For another port, run the preview executable
+with `ASSISTANT_PREVIEW_BACKEND_URL` set to that loopback URL. Remote hosts, URL
+credentials, paths, query/fragment overrides and redirects are rejected. Responses
+must identify local-fake/local-ledger mode, disabled paid services and matching
+sample ownership. Managed provider access tokens are not accepted by this client.
 
-The client uses an ephemeral URLSession with cookie, credential and disk-cache
-storage disabled. Public fixture tokens exist only in code/memory; nothing is
-written to Keychain or the existing app's preferences, resume or session folders.
-Responses must explicitly declare local-fake mode, disabled paid sessions and a
-simulated nonnegative wallet matching the selected account. Real provider tokens
-are not accepted by this client. No original SessionController is instantiated.
+The URLSession is ephemeral, with cookie/credential/cache storage disabled. Public
+sample tokens stay in code/memory. No Keychain, original preferences, resume or
+history files are read or written. Session recovery uses server state, not a stored
+client identity. The original SessionController is never instantiated here.
 
-Preview entry points run before original CLI/provider dispatch. Do not use existing
-paid flags such as --ask, --benchmark or --answer-test for this work. Claude API
-calls remain prohibited until expressly authorized.
+The app is separately ad-hoc signed as `local.assistant.accountpreview`. The script
+never installs or replaces Assistant.app. It uses workspace-only public manifest
+interfaces for the observed CLT mismatch; system tools are unchanged. This remains
+a development artifact, not a signed/notarized public distribution.
 
-## Verify
+## Verification
 
-After building, use the separate preview executable:
+After building:
 
 ```sh
 'build/account-preview/Assistant Account Preview.app/Contents/MacOS/AssistantPreview' --account-selftest
-'build/account-preview/Assistant Account Preview.app/Contents/MacOS/AssistantPreview' --account-smoke
+'build/account-preview/Assistant Account Preview.app/Contents/MacOS/AssistantPreview' --meter-smoke
 ```
 
-Self-tests use a URLProtocol fixture and controllable async requests to verify
-configuration, account/wallet validation, safe errors, cancellation and account
-switching. Smoke checks require the local-fake backend and cover Alice, balance
-refresh, Bob, logout and disabled-account rejection. Neither uses a paid provider.
-The original `--selftest` remains an offline check of existing interview logic.
+Self-tests cover account validation, safe errors, async cancellation, ownership,
+versioned meter commands, recovery and stale replies with local fixtures. Meter
+smoke needs local-ledger mode and checks real renewal, pause, recovery, resume and
+settlement. Optional `--account-smoke` instead needs local-fake mode. Original
+`--selftest` remains offline. Never use paid --ask/--benchmark/--answer-test flags.
 
-For local visual QA only, `ASSISTANT_PREVIEW_AUTOSIGNIN=alice` (or bob/disabled)
-loads that fixture first. No real user data is included. This control is confined
-to the account-preview entry point. Inspect the actual window for visual checks;
-NSView bitmap caching does not reliably capture SwiftUI/native control layers.
+For local visual QA, `ASSISTANT_PREVIEW_AUTOSIGNIN=alice` loads that sample account.
+Inspect the actual window; NSView bitmap caching misses native/SwiftUI layers.
 
-## Remaining integration
+Stop the HTTP server with Ctrl-C and run `npm run db:down` in backend after use.
+The local volume persists and reseeding does not refill consumed credits.
 
-Real Google/email OTP flows need provider configuration, PKCE/browser callbacks,
-confirmed sessions, refresh, secure Keychain handling and provider/backend logout.
-The main app still needs account-scoped data migration and enforced entitlement
-across its existing audio, manual and screen-answer paths. This preview is a
-testable client milestone, not completion of the whole authentication launch gate.
+## Remaining work
+
+Real OAuth/OTP, browser callbacks, refresh and secure Keychain/provider signout need
+provider configuration and client work. Account-scoped personal-data migration and
+main-overlay entitlement are pending. Upstream readiness/cancellation, AI/audio
+budgets, real subscription webhooks and production release checks are not implemented.
+Claude calls remain prohibited until explicitly authorized by the owner.

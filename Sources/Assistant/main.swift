@@ -4,9 +4,16 @@ import Foundation
 let arguments = CommandLine.arguments
 
 // Preview entry points execute before any original session/key/provider setup.
-if arguments.contains("--account-selftest") || arguments.contains("--account-smoke") {
+if arguments.contains("--account-selftest") || arguments.contains("--account-smoke") || arguments.contains("--meter-smoke") {
     Task { @MainActor in
-        let code = arguments.contains("--account-smoke") ? await AccountPreviewTests.smoke() : await AccountPreviewTests.run()
+        let code: Int32
+        if arguments.contains("--meter-smoke") { code = await MeterPreviewTests.smoke() }
+        else if arguments.contains("--account-smoke") { code = await AccountPreviewTests.smoke() }
+        else {
+            let account = await AccountPreviewTests.run()
+            let meter = await MeterPreviewTests.run()
+            code = max(account, meter)
+        }
         exit(code)
     }
     RunLoop.main.run()

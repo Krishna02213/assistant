@@ -8,9 +8,10 @@ const base = `http://127.0.0.1:${port}`;
 const prefix = randomUUID();
 let sessionId: string | undefined;
 
-async function request(path: string, operation?: string) {
+async function request(path: string, operation?: string, version?: number) {
   const response = await fetch(base + path, { method: operation ? 'POST' : 'GET',
-    headers: { authorization: 'Bearer local-alice', ...(operation ? { 'idempotency-key': prefix + '-' + operation } : {}) },
+    headers: { authorization: 'Bearer local-alice', ...(operation ? { 'idempotency-key': prefix + '-' + operation } : {}),
+      ...(version === undefined ? {} : { 'x-session-version': String(version) }) },
     signal: AbortSignal.timeout(5000), redirect: 'error' });
   if (!response.ok) throw new Error('Local session request failed: ' + response.status);
   return response.json();
@@ -23,10 +24,11 @@ try {
   const prepared = await request('/v1/sessions', 'prepare');
   sessionId = prepared.session.id;
   assert.equal(prepared.session.charged_seconds, 0);
-  await request(`/v1/sessions/${sessionId}/activate`, 'activate');
+  const active = await request(`/v1/sessions/${sessionId}/activate`, 'activate', prepared.session.command_version);
   await setTimeout(100);
-  assert.equal((await request(`/v1/sessions/${sessionId}/pause`, 'pause')).session.state, 'paused');
-  await request(`/v1/sessions/${sessionId}/resume`, 'resume');
+  const paused = await request(`/v1/sessions/${sessionId}/pause`, 'pause', active.session.command_version);
+  assert.equal(paused.session.state, 'paused');
+  await request(`/v1/sessions/${sessionId}/resume`, 'resume', paused.session.command_version);
   await setTimeout(100);
   const stopped = await request(`/v1/sessions/${sessionId}/stop`, 'stop');
   assert.equal(stopped.session.state, 'stopped');

@@ -1,5 +1,43 @@
 # Launch work progress
 
+## 2026-11-18 — Accelerated next step: Mac timer connected to the ledger
+
+Connected the separate Mac preview to persistent local-ledger accounts. Added
+remaining-time/elapsed displays, Start/Pause/Resume/Stop, automatic four-second
+renewals, final settlement, zero-balance controls, network recovery and cleanup on
+signout/quit. Display estimates use uptime and stay bounded by the server lease.
+Actual charges still come from server time and cumulative session rounding.
+
+Recovery fetches server state without storing user tokens on disk. It pauses an
+old active session instead of sustaining billing silently; preparation is cancelled.
+Connection uncertainty stops renewals and requires recovery. Late responses cannot
+restore a signed-out account/meter. Unconfirmed stop is explicitly reported, not
+represented as successful. The earlier local-fake/static account mode still works.
+
+Migration 005 adds a command version. HTTP activate/heartbeat/pause/resume require
+the last version; stale commands return 409 and missing versions 428. Reads do not
+advance command ordering. Unversioned safety stop remains available after lost
+replies. Exact retries retain idempotency protection. Updated the CLI smoke flow
+and added concurrency/stale-command checks. No existing migration was edited.
+
+Verification: native build passed; 37 native account/meter fixture checks, all 138
+original offline checks, strict TypeScript and 39 backend tests passed (20 offline
+and 19 PostgreSQL). Native running-server smoke verified a real heartbeat, pause,
+recover, resume and stop, consuming six test seconds. The CLI smoke also passed.
+Actual-window QA confirmed persistent balance, timer controls, paused/resumed/final
+states, and restoring a deliberately active fixture into a paused UI. Quit cleanup
+settled that fixture. Sample credit consumption during QA was local only.
+
+The preview and temporary HTTP server were closed and the development database
+stopped after checks. Source and setup notes are committed/pushed to the private
+repository. Desktop Assistant and original build/Assistant.app are unchanged.
+No Claude call, real authentication/payment, audio capture or deployment occurred.
+
+Next: credit-gated simulated answer streaming and main-overlay service adapters,
+then real provider/authentication/payment configuration when available/authorized.
+Account-scoped personal files, actual OAuth/OTP, Keychain and subscription checkout
+remain pending. [Current preview setup](MAC_ACCOUNT_PREVIEW.md).
+
 ## 2026-11-18 — Credit ledger and timed-session backend completed locally
 
 Owner confirmed one customer subscription should bundle app access and included

@@ -33,10 +33,10 @@ async function database(t: TestContext) {
 test('fresh migrations apply once, remain stable, and serialize concurrent runners', async t => {
   const pool = await database(t);
   const results = await Promise.all([migrate(pool), migrate(pool)]);
-  assert.equal(results.flat().length, 4);
+  assert.equal(results.flat().length, 5);
   assert.deepEqual(await migrate(pool), []);
   const history = await pool.query('SELECT name FROM assistant_meta.migrations');
-  assert.deepEqual(history.rows, [{ name: '001_accounts_wallets.sql' }, { name: '002_auth_sessions.sql' }, { name: '003_credit_sessions.sql' }, { name: '004_wallet_projection_guard.sql' }]);
+  assert.deepEqual(history.rows, [{ name: '001_accounts_wallets.sql' }, { name: '002_auth_sessions.sql' }, { name: '003_credit_sessions.sql' }, { name: '004_wallet_projection_guard.sql' }, { name: '005_session_command_version.sql' }]);
 });
 
 test('account and wallet storage persists across pools and scopes lookups to subject', async t => {
@@ -89,14 +89,16 @@ test('edited migrations fail and a later failed migration rolls back all its cha
   await writeFile(join(directory, '003_credit_sessions.sql'), third);
   const fourth = await readFile(new URL('../migrations/004_wallet_projection_guard.sql', import.meta.url), 'utf8');
   await writeFile(join(directory, '004_wallet_projection_guard.sql'), fourth);
+  const fifth = await readFile(new URL('../migrations/005_session_command_version.sql', import.meta.url), 'utf8');
+  await writeFile(join(directory, '005_session_command_version.sql'), fifth);
   await writeFile(join(directory, '001_accounts_wallets.sql'), first + '\n-- edited');
   await assert.rejects(migrate(pool, directory), /history differs/);
   await writeFile(join(directory, '001_accounts_wallets.sql'), first);
-  await writeFile(join(directory, '005_failure.sql'),
+  await writeFile(join(directory, '006_failure.sql'),
     'CREATE TABLE assistant.must_rollback(id integer); SELECT * FROM assistant.no_such_table;');
   await assert.rejects(migrate(pool, directory));
   assert.equal((await pool.query("SELECT to_regclass('assistant.must_rollback') AS table_name")).rows[0].table_name, null);
-  assert.equal((await pool.query('SELECT count(*)::integer AS count FROM assistant_meta.migrations')).rows[0].count, 4);
+  assert.equal((await pool.query('SELECT count(*)::integer AS count FROM assistant_meta.migrations')).rows[0].count, 5);
   assert.deepEqual(await migrate(pool), []);
 });
 
@@ -388,9 +390,10 @@ test('HTTP session API rejects credit/clock injection and scopes session operati
   t.after(() => new Promise<void>(resolve => { server.close(() => resolve()); server.closeAllConnections(); }));
   const address = server.address();
   assert(address && typeof address !== 'string');
-  const request = (path: string, key?: string, token = 'local-alice', body?: string) => fetch(`http://127.0.0.1:${address.port}${path}`, {
+  const request = (path: string, key?: string, token = 'local-alice', body?: string, version?: number) => fetch(`http://127.0.0.1:${address.port}${path}`, {
     method: key === undefined ? 'GET' : 'POST',
-    headers: { authorization: `Bearer ${token}`, ...(key === undefined ? {} : { 'idempotency-key': key }) }, body,
+    headers: { authorization: `Bearer ${token}`, ...(key === undefined ? {} : { 'idempotency-key': key }),
+      ...(version === undefined ? {} : { 'x-session-version': String(version) }) }, body,
   });
   assert.equal((await request('/v1/sessions', '')).status, 400);
   assert.equal((await request('/v1/sessions', 'prepare-injected', 'local-alice', '{"seconds":99999,"now":0}')).status, 400);
@@ -400,10 +403,32 @@ test('HTTP session API rejects credit/clock injection and scopes session operati
   assert.equal(response.status, 200);
   const { session } = await response.json();
   assert.equal((await request(`/v1/sessions/${session.id}`, undefined, 'local-bob')).status, 404);
-  assert.equal((await request(`/v1/sessions/${session.id}/activate`, 'activate-http')).status, 200);
+  assert.equal((await request(`/v1/sessions/${session.id}/activate`, 'missing-version')).status, 428);
+  assert.equal((await request(`/v1/sessions/${session.id}/activate`, 'bad-version-http', 'local-alice', undefined, -1)).status, 400);
+  assert.equal((await request(`/v1/sessions/${session.id}/activate`, 'activate-http', 'local-alice', undefined, session.command_version)).status, 200);
   advance(1800);
   const stopped = await request(`/v1/sessions/${session.id}/stop`, 'stop-http');
   assert.equal(stopped.status, 200);
   assert.equal((await stopped.json()).session.charged_seconds, 2);
+  await assertLedger(pool);
+});
+
+test('ordered session commands reject delayed resume/heartbeat and same-version concurrent commands', async t => {
+  const { pool, billing, advance } = await billingFixture(t);
+  const prepared = await billing.prepare('alice', 'prepare-ordered');
+  const active = await billing.act('alice', prepared.session.id, 'activate', 'activate-ordered', undefined, prepared.session.command_version);
+  advance(100);
+  const paused = await billing.act('alice', active.session.id, 'pause', 'pause-ordered', undefined, active.session.command_version);
+  await assert.rejects(billing.act('alice', active.session.id, 'heartbeat', 'heartbeat-delayed', undefined, active.session.command_version), /session_version_conflict/);
+  const resumed = await billing.act('alice', paused.session.id, 'resume', 'resume-ordered', undefined, paused.session.command_version);
+  const pausedAgain = await billing.act('alice', resumed.session.id, 'pause', 'pause-again', undefined, resumed.session.command_version);
+  await assert.rejects(billing.act('alice', pausedAgain.session.id, 'resume', 'resume-delayed', undefined, paused.session.command_version), /session_version_conflict/);
+  const attempts = await Promise.allSettled([
+    billing.act('alice', pausedAgain.session.id, 'resume', 'resume-concurrent-a', undefined, pausedAgain.session.command_version),
+    billing.act('alice', pausedAgain.session.id, 'resume', 'resume-concurrent-b', undefined, pausedAgain.session.command_version),
+  ]);
+  assert.equal(attempts.filter(result => result.status === 'fulfilled').length, 1);
+  // Safety stop deliberately requires no version, including after lost replies.
+  assert.equal((await billing.act('alice', pausedAgain.session.id, 'stop', 'stop-unconditional')).session.state, 'stopped');
   await assertLedger(pool);
 });

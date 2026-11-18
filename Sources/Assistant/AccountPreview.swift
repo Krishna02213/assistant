@@ -31,6 +31,7 @@ struct PreviewWallet: Decodable, Equatable {
 struct PreviewAccountSnapshot: Equatable {
     let account: PreviewAccount
     let wallet: PreviewWallet
+    var meteringAvailable = false
 }
 
 enum PreviewAccountError: LocalizedError {
@@ -41,6 +42,8 @@ enum PreviewAccountError: LocalizedError {
         case .unavailable: return "Cannot reach the local backend. Start it using the preview setup instructions, then retry."
         case .rejected(let status) where status == 401: return "This test sign-in was rejected. Choose a sample account and try again."
         case .rejected(let status) where status == 403: return "This account is disabled or access was denied."
+        case .rejected(let status) where status == 402: return "No test minutes remain in this account."
+        case .rejected(let status) where status == 409: return "The session changed. Recover its current state before trying again."
         case .rejected: return "The local backend could not complete the request. Please retry."
         case .response: return "The backend response is not a valid local account preview."
         }
@@ -86,10 +89,13 @@ final class PreviewBackendClient: PreviewAccountService {
 
     deinit { session.invalidateAndCancel() }
 
-    private func get<T: Decodable>(_ path: String, persona: PreviewPersona) async throws -> T {
+    func request<T: Decodable>(_ path: String, persona: PreviewPersona, method: String = "GET", key: String? = nil, version: Int? = nil) async throws -> T {
         var request = URLRequest(url: baseURL.appendingPathComponent(path))
+        request.httpMethod = method
         request.setValue("Bearer \(persona.token)", forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
+        if let key { request.setValue(key, forHTTPHeaderField: "Idempotency-Key") }
+        if let version { request.setValue(String(version), forHTTPHeaderField: "X-Session-Version") }
         let data: Data
         let response: URLResponse
         do { (data, response) = try await session.data(for: request) }
@@ -112,16 +118,16 @@ final class PreviewBackendClient: PreviewAccountService {
             let mode: String
             let capabilities: Capabilities
         }
-        let me: Me = try await get("v1/me", persona: persona)
-        guard me.mode == "local-fake", !me.capabilities.paid_sessions,
+        let me: Me = try await request("v1/me", persona: persona)
+        guard ["local-fake", "local-ledger"].contains(me.mode), !me.capabilities.paid_sessions,
               me.account.id == persona.rawValue, me.account.status == "active",
               ["customer", "admin"].contains(me.account.role) else { throw PreviewAccountError.response }
         try Task.checkCancellation()
-        let wallet: PreviewWallet = try await get("v1/wallet", persona: persona)
+        let wallet: PreviewWallet = try await request("v1/wallet", persona: persona)
         guard wallet.simulated, wallet.available_seconds >= 0, wallet.reserved_seconds >= 0 else {
             throw PreviewAccountError.response
         }
-        return PreviewAccountSnapshot(account: me.account, wallet: wallet)
+        return PreviewAccountSnapshot(account: me.account, wallet: wallet, meteringAvailable: me.mode == "local-ledger")
     }
 }
 
@@ -130,12 +136,16 @@ final class AccountPreviewModel: ObservableObject {
     @Published private(set) var snapshot: PreviewAccountSnapshot?
     @Published private(set) var isBusy = false
     @Published private(set) var message: String?
+    let meter: PreviewMeterModel
     private let service: any PreviewAccountService
     private var persona: PreviewPersona?
     private var generation = 0
     private var request: Task<PreviewAccountSnapshot, Error>?
 
-    init(service: any PreviewAccountService) { self.service = service }
+    init(service: any PreviewAccountService) {
+        self.service = service
+        meter = PreviewMeterModel(service: service as? any PreviewMeterService)
+    }
 
     func signIn(_ selected: PreviewPersona) async {
         generation += 1
@@ -145,6 +155,8 @@ final class AccountPreviewModel: ObservableObject {
         persona = nil
         message = nil
         isBusy = true
+        _ = await meter.detach()
+        guard generation == current else { return }
         let operation = Task { try await service.load(selected) }
         request = operation
         defer {
@@ -155,6 +167,7 @@ final class AccountPreviewModel: ObservableObject {
             guard generation == current else { return }
             snapshot = value
             persona = selected
+            await meter.attach(selected, enabled: value.meteringAvailable)
         } catch {
             guard generation == current else { return }
             // Present only our known errors, never raw transport/provider text.
@@ -163,11 +176,22 @@ final class AccountPreviewModel: ObservableObject {
     }
 
     func refresh() async {
-        guard let persona else { return }
-        await signIn(persona)
+        guard let persona, !isBusy else { return }
+        let current = generation
+        isBusy = true
+        defer { if current == generation { isBusy = false } }
+        do {
+            let value = try await service.load(persona)
+            guard current == generation else { return }
+            snapshot = value; message = nil
+            if value.meteringAvailable { await meter.recover(pauseActive: meter.needsRecovery) }
+        } catch {
+            guard current == generation else { return }
+            message = (error as? PreviewAccountError)?.localizedDescription ?? PreviewAccountError.unavailable.localizedDescription
+        }
     }
 
-    func logout() {
+    func logout() async {
         generation += 1
         request?.cancel()
         request = nil
@@ -175,6 +199,11 @@ final class AccountPreviewModel: ObservableObject {
         persona = nil
         message = nil
         isBusy = false
+        let current = generation
+        let confirmed = await meter.detach()
+        if generation == current && !confirmed {
+            message = "Signed out locally. Session stop was not confirmed. Recover it on your next sign-in."
+        }
         // Fixture tokens are constants; no credential or personal file is persisted.
     }
 }

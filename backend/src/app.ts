@@ -123,7 +123,13 @@ export function createLocalServer(deps: Dependencies) {
         } else if (req.url === '/v1/sessions/current') {
           json(res, 200, { current: await deps.billing.current(account.id, identity.sessionId) });
         } else if (sessionMatch?.[2]) {
-          json(res, 200, await deps.billing.act(account.id, sessionMatch[1], sessionMatch[2] as SessionAction, key, identity.sessionId));
+          const rawVersion = req.headers['x-session-version'];
+          if (sessionMatch[2] !== 'stop' && rawVersion === undefined) throw new ApiError(428, 'session_version_required');
+          if (rawVersion !== undefined && (typeof rawVersion !== 'string' || !/^\d{1,10}$/.test(rawVersion) || Number(rawVersion) > 2_147_483_647)) {
+            throw new ApiError(400, 'invalid_session_version');
+          }
+          json(res, 200, await deps.billing.act(account.id, sessionMatch[1], sessionMatch[2] as SessionAction, key, identity.sessionId,
+            rawVersion === undefined ? undefined : Number(rawVersion)));
         } else if (sessionMatch) {
           json(res, 200, await deps.billing.get(account.id, sessionMatch[1], identity.sessionId));
         }

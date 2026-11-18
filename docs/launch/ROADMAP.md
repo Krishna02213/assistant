@@ -1,5 +1,11 @@
 # Incremental execution roadmap
 
+Additional 2026-11-18 milestone: the Mac preview now consumes persistent test
+minutes through start/pause/resume/stop, renews leases and recovers old sessions
+without silently resuming. Backend command versions reject delayed actions.
+This completes local native timer integration, not main-overlay AI/audio metering.
+[Setup and limitations](MAC_ACCOUNT_PREVIEW.md).
+
 2026-11-18 product decision: one bundled subscription includes the app and an
 allowance of managed AI/transcription minutes. The credit/session backend is now
 implemented and tested locally, including one-time invoice-source grants and timed

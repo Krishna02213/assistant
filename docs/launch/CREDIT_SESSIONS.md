@@ -3,7 +3,8 @@
 Implemented: persistent app-second grants, reservations, consumption/releases,
 idempotent commands and one open timed session per account. This uses PostgreSQL
 transactions and server time. It is not a connected payment system, subscription
-checkout or a live AI/audio service. Mac timer integration remains future work.
+checkout or a live AI/audio service. The separate [Mac preview](MAC_ACCOUNT_PREVIEW.md)
+now connects its timer and session controls to local-ledger mode.
 
 ## Subscription intent
 
@@ -45,9 +46,9 @@ reactivate disabled accounts. The sample tokens are public, local-only fixtures.
 No fake credentials are allowed in `local-supabase`; no remote host or production
 NODE_ENV is allowed by these development entry points.
 
-The earlier Mac Account Preview accepts only the separate `local-fake` mode. It
-has no timed-session controls and does not read the persistent local-ledger balance
-yet. Do not infer end-to-end billing integration from that UI's sample wallet.
+The Mac preview supports local-ledger timing and the earlier static local-fake
+mode. The existing interview overlay is still separate; real AI/audio does not run
+through the timed preview.
 
 ## HTTP contract
 
@@ -55,6 +56,10 @@ Use `Authorization: Bearer local-alice` only in local-ledger mode. Supabase mode
 verified provider access tokens with the same database session routes. All POSTs
 below have **no body** and require an `Idempotency-Key` of 8–128 letters, digits or
 `._:-`. Use a new key for a new command, reuse the same key for an exact retry.
+Activate, heartbeat, pause and resume require `X-Session-Version` containing the last
+returned `session.command_version`. Missing versions return 428; stale versions
+return 409. Reads do not advance the counter. Safety stop allows no version so it
+can close a session after lost replies.
 
 | Endpoint | Behavior |
 | --- | --- |
@@ -103,10 +108,12 @@ not a bearer entitlement. Read current state before acting on a recovered sessio
 
 Connect provider-owned readiness before activation, enforce leases/cancellation
 on actual upstream streams/requests, bound models/tokens/images/drafts/summaries,
-and integrate the native timer with command ordering/version handling. Currently
+and integrate the main interview overlay with the meter. The preview timer and
+command-version checks are implemented. Currently
 activation starts a local timer only; it does not prove any provider is ready.
-Explicit client sequence/version checks for distinct reordered pause/resume
-commands remain integration work. Identical retries are already idempotent.
+Distinct delayed pause/resume/heartbeat commands are rejected by expected-version
+checks. Identical retries remain idempotent. Native recovery pauses an old active
+session instead of silently sustaining it.
 No demo answer bypass exists in either database-backed mode; paid AI remains disabled.
 
 Add verified payment webhooks, an authoritative plan catalog, invoice reconciliation,

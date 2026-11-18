@@ -32,8 +32,8 @@ production NODE_ENV is rejected. Do not publish or tunnel this server.
 For persistent sample credits and timed sessions without Supabase, use
 `local-ledger` mode. See [credit/session setup](../docs/launch/CREDIT_SESSIONS.md)
 for migrations, one-time sample grants and `session:smoke`. It does not call AI,
-capture audio or accept payments. The prior Mac account preview still uses only
-`local-fake`; timed sessions are not connected to its UI yet.
+capture audio or accept payments. The Mac preview now supports this persistent
+timer mode and the earlier static `local-fake` mode.
 
 In another terminal:
 
@@ -115,6 +115,8 @@ The third/fourth migrations add session leases, idempotency, an append-only ledg
 and protected wallet projections. Grants enter through trusted server code only;
 future verified subscription invoices will supply the included seconds. Direct
 balance edits are rejected; refunds and period-expiry policies remain unimplemented.
+The fifth migration adds command versions: activation/renewal/pause/resume HTTP
+calls require `X-Session-Version` to reject delayed or reordered actions.
 
 `PostgresAccounts` provides parameterized reads, transactional verified account
 provisioning and persistent session revocation. It is wired only into optional
