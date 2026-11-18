@@ -1,5 +1,41 @@
 # Launch work progress
 
+## 2026-11-18 — Credit-gated simulated answers completed
+
+Added a typed-question stream in the separate Mac preview using the existing
+Short/Detailed/Notes card. Admission requires owned active credit/lease state and
+the current command version. The server revalidates before provider invocation,
+before chunks and while waiting; pause/stop/expiry persist cancellation so fast
+resume cannot revive the old response. Local cancellation and logout also stop
+client consumption, and logout/account changes clear question and output memory.
+
+Migration 006 stores request metadata and fingerprints, not raw content. Duplicate
+keys never generate twice. Limits bound one running answer per account, per-user
+minute/session admissions, duration, chunks and output. No unmetered /dev bypass
+exists in ledger mode. Only local-ledger wires the delayed canned provider; real
+providers and the local-supabase answer route remain disabled.
+
+Verification: strict TypeScript, 47 backend tests (20 offline + 27 PostgreSQL), 50
+native account/meter/answer checks and all 138 original offline checks passed. The
+first native streaming smoke exposed a framing mismatch; preserving SSE separators
+from bytes fixed it, with CRLF/UTF-8 regression coverage. Native running-server smoke
+then passed complete output and pause cancellation. Backend checks cover ownership,
+versions, deduplication, rapid pause/resume, expiry, rate/session budgets, output
+limits, provider errors, disconnect and lost-server request recovery.
+
+Actual-window QA confirmed the question field, streamed/formatted simulated answer,
+disabling Ask after Stop, and clearing content on logout. An older preview process
+was closed before verifying the rebuilt client. Preview/server and local database
+were stopped after checks. Development test credits alone were consumed.
+
+No Claude call, real payment/authentication, capture or deployment occurred. The
+Desktop app and its original bundle are unchanged. Source and setup notes are
+committed/pushed to the private repository. [Exact scope](METERED_ANSWERS.md).
+
+Next: main-overlay backend adapters and account-scoped data, then audio and other
+AI-purpose gates. Real provider/auth/payment configuration, website and release
+checks remain necessary. The explicit Claude-call prohibition continues.
+
 ## 2026-11-18 — Accelerated next step: Mac timer connected to the ledger
 
 Connected the separate Mac preview to persistent local-ledger accounts. Added

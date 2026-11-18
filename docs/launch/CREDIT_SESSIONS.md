@@ -121,3 +121,10 @@ subscription lifecycle, refunds/chargebacks, expiry policy, production roles and
 account/data deletion before enabling checkout. Do not charge a customer while
 these integrations are absent or unverified. Claude calls still require explicit
 owner authorization.
+
+## Guarded response milestone
+
+The native preview now sends typed questions through an active-session-gated
+simulated stream. Pause/Stop/expiry cancel request metadata and upstream fake work;
+resume cannot revive an old stream. The existing interview overlay and real AI/audio
+remain unconnected. [Contract and provisional limits](METERED_ANSWERS.md).

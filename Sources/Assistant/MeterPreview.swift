@@ -93,6 +93,7 @@ final class PreviewMeterModel: ObservableObject {
     @Published private(set) var needsRecovery = false
     @Published private(set) var message: String?
     @Published private(set) var isEnabled = false
+    var onInactive: (() -> Void)?
     private let service: (any PreviewMeterService)?
     private var persona: PreviewPersona?
     private var generation = 0
@@ -115,6 +116,7 @@ final class PreviewMeterModel: ObservableObject {
 
     // Local preview logout ends the meter; it does not invoke real provider auth.
     @discardableResult func detach() async -> Bool {
+        onInactive?()
         generation += 1
         heartbeat?.cancel(); heartbeat = nil
         request?.cancel(); request = nil
@@ -144,16 +146,18 @@ final class PreviewMeterModel: ObservableObject {
             snapshot = value; needsRecovery = false
             receivedUptime = ProcessInfo.processInfo.systemUptime
             if value?.session.state == .active { startHeartbeat() }
-            else { heartbeat?.cancel(); heartbeat = nil }
+            else { heartbeat?.cancel(); heartbeat = nil; onInactive?() }
         } catch {
             guard current == generation else { return }
             heartbeat?.cancel(); heartbeat = nil
             needsRecovery = true
+            onInactive?()
             message = (error as? PreviewAccountError)?.localizedDescription ?? PreviewAccountError.unavailable.localizedDescription
         }
     }
 
     func recover(pauseActive: Bool = true) async {
+        if pauseActive { onInactive?() }
         guard let persona, let service else { return }
         await run { current in
             guard let value = try await service.currentMeter(persona) else { return nil }
@@ -180,6 +184,7 @@ final class PreviewMeterModel: ObservableObject {
     }
 
     func act(_ action: PreviewMeterAction) async {
+        if action == .pause || action == .stop { onInactive?() }
         guard let persona, let service, let value = snapshot,
               action == .stop || !needsRecovery else { return }
         await run({ _ in
@@ -197,6 +202,13 @@ final class PreviewMeterModel: ObservableObject {
                 if !self.isBusy { await self.act(.heartbeat) }
             }
         }
+    }
+
+    var activeAnswerContext: (PreviewPersona, PreviewMeterSession)? {
+        guard isEnabled, !isBusy, !needsRecovery, let persona, let value = snapshot,
+              value.session.state == .active, let deadline = value.session.lease_expires_ms,
+              Double(deadline - value.server_time_ms) > (ProcessInfo.processInfo.systemUptime - receivedUptime) * 1000 else { return nil }
+        return (persona, value.session)
     }
 
     // Display estimates use uptime, never the Mac's adjustable wall clock. The

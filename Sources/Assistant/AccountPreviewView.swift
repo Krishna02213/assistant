@@ -6,6 +6,7 @@ struct AccountPreviewView: View {
     @State private var persona: PreviewPersona = .alice
 
     var body: some View {
+        ScrollView {
         VStack(alignment: .leading, spacing: 22) {
             HStack(spacing: 12) {
                 Image(systemName: "waveform.circle.fill").font(.system(size: 40)).foregroundStyle(.teal)
@@ -26,6 +27,9 @@ struct AccountPreviewView: View {
                     Text(snapshot.account.email).textSelection(.enabled)
                     Divider()
                     PreviewMeterPanel(meter: model.meter, account: snapshot)
+                    if snapshot.meteringAvailable {
+                        PreviewAnswerPanel(meter: model.meter, answers: model.answers)
+                    }
                     HStack {
                         Button("Refresh balance") { Task { await model.refresh() } }.disabled(model.isBusy)
                         Spacer()
@@ -64,7 +68,8 @@ struct AccountPreviewView: View {
             Label("Your interview overlay, saved keys and personal files are separate from this preview.", systemImage: "lock.shield")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
-        .padding(30).frame(width: 540, height: 780).buttonStyle(.bordered)
+        .padding(30)
+        }.frame(width: 600, height: 780).buttonStyle(.bordered)
     }
 }
 
@@ -85,7 +90,7 @@ final class AccountPreviewDelegate: NSObject, NSApplicationDelegate {
         appItem.submenu = appMenu
         menu.addItem(appItem)
         NSApp.mainMenu = menu
-        let panel = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 540, height: 780),
+        let panel = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 780),
                              styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
         panel.title = "Assistant — Account Preview"
         panel.isReleasedWhenClosed = false
@@ -108,6 +113,40 @@ final class AccountPreviewDelegate: NSObject, NSApplicationDelegate {
         return .terminateLater
     }
 
+}
+
+private struct PreviewAnswerPanel: View {
+    @ObservedObject var meter: PreviewMeterModel
+    @ObservedObject var answers: PreviewAnswerModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Divider()
+            Text("Simulated answer").font(.headline)
+            TextEditor(text: $answers.question).font(.system(size: 12))
+                .frame(height: 58).overlay(RoundedRectangle(cornerRadius: 5).stroke(.secondary.opacity(0.25)))
+                .accessibilityLabel("Test question")
+            HStack {
+                Button("Ask test question") { Task { await answers.ask(context: meter.activeAnswerContext) } }
+                    .disabled(answers.isStreaming || meter.activeAnswerContext == nil || answers.question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                if answers.isStreaming {
+                    ProgressView().controlSize(.small)
+                    Button("Cancel response", action: answers.cancel)
+                }
+            }
+            Text("Requires a running test session. Cancelling a response does not pause the session timer.")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            if !answers.text.isEmpty {
+                ScrollView {
+                    CardView(card: AnswerCard(question: answers.submittedQuestion, text: answers.text,
+                                              isStreaming: answers.isStreaming), fontSize: 13)
+                }.frame(minHeight: 70, maxHeight: 220)
+            }
+            if let message = answers.message {
+                Text(message).font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
 }
 
 private struct PreviewMeterPanel: View {

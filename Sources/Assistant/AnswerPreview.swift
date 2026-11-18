@@ -1,0 +1,179 @@
+import Combine
+import Foundation
+
+enum PreviewAnswerError: LocalizedError, Equatable {
+    case unavailable, invalidResponse, inactive, limited, rejected(Int)
+    var errorDescription: String? {
+        switch self {
+        case .unavailable: return "The simulated response could not finish. Check the local connection and retry explicitly."
+        case .invalidResponse: return "The local response was incomplete or invalid."
+        case .inactive: return "Response stopped because the test session is not active."
+        case .limited: return "The local response limit was reached."
+        case .rejected(let code) where code == 409: return "The session changed or this request was already processed. Check the timer before asking again."
+        case .rejected(let code) where code == 429: return "The test answer budget was reached."
+        case .rejected: return "The local backend rejected this response request."
+        }
+    }
+    static func serverCode(_ code: String) -> Self {
+        if ["session_not_active", "answer_interrupted", "session_revoked", "unauthenticated"].contains(code) { return .inactive }
+        if ["answer_timeout", "answer_output_limit", "answer_budget_exhausted", "answer_rate_limited"].contains(code) { return .limited }
+        return .unavailable
+    }
+}
+
+enum PreviewAnswerEvent: Equatable {
+    case started(String), delta(String), completed, failed(String)
+}
+
+// Handles SSE line boundaries/comments/multiline data and enforces terminal events.
+// The byte framer below preserves empty event separators across network chunks.
+struct PreviewAnswerParser {
+    private var name = ""
+    private var lines: [String] = []
+    private var frameBytes = 0
+    private var outputBytes = 0
+    private var chunks = 0
+    private(set) var started = false
+    private(set) var terminal = false
+
+    mutating func consume(_ line: String) throws -> PreviewAnswerEvent? {
+        guard !terminal else { throw PreviewAnswerError.invalidResponse }
+        frameBytes += line.utf8.count
+        guard frameBytes <= 65_536 else { throw PreviewAnswerError.invalidResponse }
+        if !line.isEmpty {
+            if line.hasPrefix(":") { return nil }
+            guard let colon = line.firstIndex(of: ":") else { return nil }
+            let field = String(line[..<colon])
+            var value = String(line[line.index(after: colon)...])
+            if value.hasPrefix(" ") { value.removeFirst() }
+            if field == "event" { name = value }
+            if field == "data" { lines.append(value) }
+            return nil
+        }
+        defer { name = ""; lines = []; frameBytes = 0 }
+        guard !lines.isEmpty else { return nil }
+        let data = Data(lines.joined(separator: "\n").utf8)
+        switch name {
+        case "started":
+            struct Payload: Decodable { let request_id: String; let simulated: Bool }
+            let payload: Payload = try decode(data)
+            guard !started, payload.simulated, UUID(uuidString: payload.request_id) != nil else { throw PreviewAnswerError.invalidResponse }
+            started = true
+            return .started(payload.request_id)
+        case "delta":
+            struct Payload: Decodable { let text: String }
+            let payload: Payload = try decode(data)
+            guard started else { throw PreviewAnswerError.invalidResponse }
+            outputBytes += payload.text.utf8.count; chunks += 1
+            guard outputBytes <= 32_768, chunks <= 256 else { throw PreviewAnswerError.invalidResponse }
+            return .delta(payload.text)
+        case "completed":
+            struct Payload: Decodable { let simulated: Bool; let billing: String }
+            let payload: Payload = try decode(data)
+            guard started, payload.simulated, payload.billing == "active_session_time" else { throw PreviewAnswerError.invalidResponse }
+            terminal = true
+            return .completed
+        case "failed":
+            struct Payload: Decodable { let code: String }
+            let payload: Payload = try decode(data)
+            guard started else { throw PreviewAnswerError.invalidResponse }
+            terminal = true
+            return .failed(payload.code)
+        default: throw PreviewAnswerError.invalidResponse
+        }
+    }
+    private func decode<T: Decodable>(_ data: Data) throws -> T {
+        do { return try JSONDecoder().decode(T.self, from: data) }
+        catch { throw PreviewAnswerError.invalidResponse }
+    }
+}
+
+struct PreviewAnswerByteParser {
+    private var line = Data()
+    private var events = PreviewAnswerParser()
+    var terminal: Bool { events.terminal }
+
+    mutating func consume(_ byte: UInt8) throws -> PreviewAnswerEvent? {
+        if byte != 10 {
+            line.append(byte)
+            guard line.count <= 65_536 else { throw PreviewAnswerError.invalidResponse }
+            return nil
+        }
+        if line.last == 13 { line.removeLast() }
+        guard let value = String(data: line, encoding: .utf8) else { throw PreviewAnswerError.invalidResponse }
+        line.removeAll(keepingCapacity: true)
+        return try events.consume(value)
+    }
+}
+
+@MainActor
+protocol PreviewAnswerService {
+    func streamAnswer(_ persona: PreviewPersona, session: PreviewMeterSession, question: String,
+                      key: String) -> AsyncThrowingStream<PreviewAnswerEvent, Error>
+}
+
+@MainActor
+final class PreviewAnswerModel: ObservableObject {
+    @Published var question = ""
+    @Published private(set) var submittedQuestion = ""
+    @Published private(set) var text = ""
+    @Published private(set) var isStreaming = false
+    @Published private(set) var message: String?
+    private let service: (any PreviewAnswerService)?
+    private var task: Task<Void, Error>?
+    private var generation = 0
+
+    init(service: (any PreviewAnswerService)?) { self.service = service }
+
+    func ask(context: (PreviewPersona, PreviewMeterSession)?) async {
+        guard !isStreaming else { return }
+        guard let (persona, session) = context, session.state == .active, let service else {
+            message = "Start or resume a test session before asking."
+            return
+        }
+        let input = question.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !input.isEmpty, input.count <= 4000 else { message = "Enter a question of up to 4,000 characters."; return }
+        generation += 1
+        let current = generation
+        text = ""; submittedQuestion = input; message = nil; isStreaming = true
+        let work = Task {
+            var began = false
+            var completed = false
+            for try await event in service.streamAnswer(persona, session: session, question: input, key: UUID().uuidString) {
+                guard current == self.generation else { return }
+                try Task.checkCancellation()
+                switch event {
+                case .started:
+                    guard !began else { throw PreviewAnswerError.invalidResponse }
+                    began = true
+                case .delta(let chunk):
+                    guard began, !completed, self.text.utf8.count + chunk.utf8.count <= 32_768 else { throw PreviewAnswerError.invalidResponse }
+                    self.text += chunk
+                case .completed:
+                    guard began, !completed else { throw PreviewAnswerError.invalidResponse }
+                    completed = true
+                case .failed(let code): throw PreviewAnswerError.serverCode(code)
+                }
+            }
+            guard completed else { throw PreviewAnswerError.invalidResponse }
+        }
+        task = work
+        defer { if generation == current { isStreaming = false; task = nil } }
+        do { try await work.value }
+        catch {
+            guard generation == current else { return }
+            message = (error as? PreviewAnswerError)?.localizedDescription ?? PreviewAnswerError.unavailable.localizedDescription
+        }
+    }
+
+    func cancel() {
+        guard isStreaming else { return }
+        generation += 1; task?.cancel(); task = nil; isStreaming = false
+        message = "Response stopped."
+    }
+
+    func clear() {
+        generation += 1; task?.cancel(); task = nil; isStreaming = false
+        question = ""; submittedQuestion = ""; text = ""; message = nil
+    }
+}

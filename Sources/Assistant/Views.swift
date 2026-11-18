@@ -387,7 +387,7 @@ func renderCardImage(question: String, text: String, to url: URL) {
     try? png.write(to: url)
 }
 
-private struct CardView: View {
+struct CardView: View {
     let card: AnswerCard
     let fontSize: Double
 

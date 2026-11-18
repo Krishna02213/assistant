@@ -1,9 +1,10 @@
 import { createLocalServer } from './app.ts';
-import { createFakeDependencies } from './fakes.ts';
+import { createFakeDependencies, FakeAnswerProvider } from './fakes.ts';
 import { SupabaseIdentityProvider } from './auth.ts';
 import { createLocalPool, PostgresAccounts } from './database.ts';
 import type { Dependencies } from './contracts.ts';
 import { PostgresBilling } from './billing.ts';
+import { PostgresAnswerRequests } from './answer-requests.ts';
 
 // Fail closed: these fixtures have no production identity or billing enforcement.
 const mode = process.env.ASSISTANT_BACKEND_MODE;
@@ -26,8 +27,9 @@ if (mode === 'local-supabase') {
     answers: { async *stream() { throw new Error('Paid providers are disabled.'); } } };
 } else if (mode === 'local-ledger') {
   pool = createLocalPool();
+  const billing = new PostgresBilling(pool);
   dependencies = { ...createFakeDependencies(), accounts: new PostgresAccounts(pool),
-    billing: new PostgresBilling(pool), mode: 'local-ledger' };
+    billing, answerRequests: new PostgresAnswerRequests(pool, billing), answers: new FakeAnswerProvider(120), mode: 'local-ledger' };
 } else { dependencies = createFakeDependencies(); }
 const server = createLocalServer(dependencies);
 let reconciling = false;

@@ -95,3 +95,11 @@ provider configuration and client work. Account-scoped personal-data migration a
 main-overlay entitlement are pending. Upstream readiness/cancellation, AI/audio
 budgets, real subscription webhooks and production release checks are not implemented.
 Claude calls remain prohibited until explicitly authorized by the owner.
+
+## Credit-gated simulated responses
+
+The preview now includes a question field and streamed Short/Detailed/Notes card.
+Ask test question requires an active local-ledger session. Pause/Stop cancels output;
+Cancel response does not pause the timer. Logout clears the question and response.
+Run the preview executable with `--answer-smoke` for the local integration check.
+See [metered answer scope and limits](METERED_ANSWERS.md). Real AI remains disabled.

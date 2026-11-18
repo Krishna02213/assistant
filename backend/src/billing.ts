@@ -88,6 +88,10 @@ export class PostgresBilling {
       reserved_seconds=$6,last_metered_ms=$7,lease_expires_ms=$8,command_version=$9 WHERE id=$1 AND user_id=$2`,
       [value.id, context.userId, value.state, value.active_ms, value.charged_seconds,
         value.reserved_seconds, value.last_metered_ms, value.lease_expires_ms, value.command_version]);
+    if (value.state !== 'active') {
+      await context.client.query(`UPDATE assistant.answer_requests SET state='cancelled',failure_code='session_inactive'
+        WHERE session_id=$1 AND state='running'`, [value.id]);
+    }
   }
 
   private async consume(context: Context, value: MeteredSession, final: boolean) {
@@ -208,6 +212,18 @@ export class PostgresBilling {
       const value = await this.session(context, id);
       await this.settle(context, value);
       return this.snapshot(context, value);
+    }, false, authSessionId);
+  }
+
+  // Admission/check callback must only do local DB work, never a provider call
+  // under these locks. Streaming happens after the transaction and revalidates.
+  async withActiveSession<T>(userId: string, id: string, work: (client: PoolClient, now: number) => Promise<T>, authSessionId?: string, expectedVersion?: number): Promise<T> {
+    return this.transaction(userId, async context => {
+      const value = await this.session(context, id);
+      await this.settle(context, value);
+      if (value.state !== 'active') throw new BillingError(409, 'session_not_active');
+      if (expectedVersion !== undefined && expectedVersion !== value.command_version) throw new BillingError(409, 'session_version_conflict');
+      return work(context.client, context.now);
     }, false, authSessionId);
   }
 

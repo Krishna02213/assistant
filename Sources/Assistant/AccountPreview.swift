@@ -64,7 +64,7 @@ private final class PreviewRedirectBlocker: NSObject, URLSessionTaskDelegate {
 }
 
 @MainActor
-final class PreviewBackendClient: PreviewAccountService {
+final class PreviewBackendClient: PreviewAccountService, PreviewAnswerService {
     private let baseURL: URL
     private let session: URLSession
 
@@ -129,6 +129,42 @@ final class PreviewBackendClient: PreviewAccountService {
         }
         return PreviewAccountSnapshot(account: me.account, wallet: wallet, meteringAvailable: me.mode == "local-ledger")
     }
+
+    func streamAnswer(_ persona: PreviewPersona, session meter: PreviewMeterSession, question: String,
+                      key: String) -> AsyncThrowingStream<PreviewAnswerEvent, Error> {
+        AsyncThrowingStream { continuation in
+            let operation = Task { @MainActor in
+                do {
+                    guard UUID(uuidString: meter.id) != nil, meter.user_id == persona.rawValue,
+                          meter.state == .active else { throw PreviewAnswerError.inactive }
+                    var request = URLRequest(url: baseURL.appendingPathComponent("v1/sessions/\(meter.id)/answers"))
+                    request.httpMethod = "POST"
+                    request.setValue("Bearer \(persona.token)", forHTTPHeaderField: "Authorization")
+                    request.setValue(key, forHTTPHeaderField: "Idempotency-Key")
+                    request.setValue(String(meter.command_version), forHTTPHeaderField: "X-Session-Version")
+                    request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                    request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
+                    request.httpBody = try JSONSerialization.data(withJSONObject: ["question": question])
+                    let (bytes, response) = try await self.session.bytes(for: request)
+                    guard let http = response as? HTTPURLResponse else { throw PreviewAnswerError.invalidResponse }
+                    guard http.statusCode == 200 else { throw PreviewAnswerError.rejected(http.statusCode) }
+                    guard http.mimeType == "text/event-stream" else { throw PreviewAnswerError.invalidResponse }
+                    var parser = PreviewAnswerByteParser()
+                    for try await byte in bytes {
+                        try Task.checkCancellation()
+                        if let event = try parser.consume(byte) {
+                            continuation.yield(event)
+                            if parser.terminal { continuation.finish(); return }
+                        }
+                    }
+                    throw PreviewAnswerError.invalidResponse // Missing terminal event is not success.
+                } catch {
+                    continuation.finish(throwing: error is PreviewAnswerError || Task.isCancelled ? error : PreviewAnswerError.unavailable)
+                }
+            }
+            continuation.onTermination = { _ in operation.cancel() }
+        }
+    }
 }
 
 @MainActor
@@ -137,6 +173,7 @@ final class AccountPreviewModel: ObservableObject {
     @Published private(set) var isBusy = false
     @Published private(set) var message: String?
     let meter: PreviewMeterModel
+    let answers: PreviewAnswerModel
     private let service: any PreviewAccountService
     private var persona: PreviewPersona?
     private var generation = 0
@@ -145,6 +182,9 @@ final class AccountPreviewModel: ObservableObject {
     init(service: any PreviewAccountService) {
         self.service = service
         meter = PreviewMeterModel(service: service as? any PreviewMeterService)
+        let responseModel = PreviewAnswerModel(service: service as? any PreviewAnswerService)
+        answers = responseModel
+        meter.onInactive = { [weak responseModel] in responseModel?.cancel() }
     }
 
     func signIn(_ selected: PreviewPersona) async {
@@ -155,6 +195,7 @@ final class AccountPreviewModel: ObservableObject {
         persona = nil
         message = nil
         isBusy = true
+        answers.clear()
         _ = await meter.detach()
         guard generation == current else { return }
         let operation = Task { try await service.load(selected) }
@@ -192,6 +233,7 @@ final class AccountPreviewModel: ObservableObject {
     }
 
     func logout() async {
+        answers.clear()
         generation += 1
         request?.cancel()
         request = nil

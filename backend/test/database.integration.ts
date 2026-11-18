@@ -11,6 +11,13 @@ import { createLocalServer } from '../src/app.ts';
 import { provider, token, subject, sessionId } from './auth-fixture.ts';
 import { PostgresBilling } from '../src/billing.ts';
 import { createFakeDependencies } from '../src/fakes.ts';
+import { FakeAnswerProvider } from '../src/fakes.ts';
+import { PostgresAnswerRequests } from '../src/answer-requests.ts';
+import type { AnswerProvider } from '../src/contracts.ts';
+import { setTimeout } from 'node:timers/promises';
+
+const migrationNames = ['001_accounts_wallets.sql','002_auth_sessions.sql','003_credit_sessions.sql',
+  '004_wallet_projection_guard.sql','005_session_command_version.sql','006_answer_requests.sql'];
 
 // Each test gets its own generated DB. Never truncate the development database.
 async function database(t: TestContext) {
@@ -33,10 +40,10 @@ async function database(t: TestContext) {
 test('fresh migrations apply once, remain stable, and serialize concurrent runners', async t => {
   const pool = await database(t);
   const results = await Promise.all([migrate(pool), migrate(pool)]);
-  assert.equal(results.flat().length, 5);
+  assert.equal(results.flat().length, migrationNames.length);
   assert.deepEqual(await migrate(pool), []);
-  const history = await pool.query('SELECT name FROM assistant_meta.migrations');
-  assert.deepEqual(history.rows, [{ name: '001_accounts_wallets.sql' }, { name: '002_auth_sessions.sql' }, { name: '003_credit_sessions.sql' }, { name: '004_wallet_projection_guard.sql' }, { name: '005_session_command_version.sql' }]);
+  const history = await pool.query('SELECT name FROM assistant_meta.migrations ORDER BY name');
+  assert.deepEqual(history.rows, migrationNames.map(name => ({ name })));
 });
 
 test('account and wallet storage persists across pools and scopes lookups to subject', async t => {
@@ -91,14 +98,16 @@ test('edited migrations fail and a later failed migration rolls back all its cha
   await writeFile(join(directory, '004_wallet_projection_guard.sql'), fourth);
   const fifth = await readFile(new URL('../migrations/005_session_command_version.sql', import.meta.url), 'utf8');
   await writeFile(join(directory, '005_session_command_version.sql'), fifth);
+  const sixth = await readFile(new URL('../migrations/006_answer_requests.sql', import.meta.url), 'utf8');
+  await writeFile(join(directory, '006_answer_requests.sql'), sixth);
   await writeFile(join(directory, '001_accounts_wallets.sql'), first + '\n-- edited');
   await assert.rejects(migrate(pool, directory), /history differs/);
   await writeFile(join(directory, '001_accounts_wallets.sql'), first);
-  await writeFile(join(directory, '006_failure.sql'),
+  await writeFile(join(directory, '007_failure.sql'),
     'CREATE TABLE assistant.must_rollback(id integer); SELECT * FROM assistant.no_such_table;');
   await assert.rejects(migrate(pool, directory));
   assert.equal((await pool.query("SELECT to_regclass('assistant.must_rollback') AS table_name")).rows[0].table_name, null);
-  assert.equal((await pool.query('SELECT count(*)::integer AS count FROM assistant_meta.migrations')).rows[0].count, 5);
+  assert.equal((await pool.query('SELECT count(*)::integer AS count FROM assistant_meta.migrations')).rows[0].count, migrationNames.length);
   assert.deepEqual(await migrate(pool), []);
 });
 
@@ -431,4 +440,160 @@ test('ordered session commands reject delayed resume/heartbeat and same-version 
   // Safety stop deliberately requires no version, including after lost replies.
   assert.equal((await billing.act('alice', pausedAgain.session.id, 'stop', 'stop-unconditional')).session.state, 'stopped');
   await assertLedger(pool);
+});
+
+async function answerFixture(t: TestContext, answerProvider: AnswerProvider = new FakeAnswerProvider()) {
+  const setup = await billingFixture(t, 600);
+  const { pool, billing } = setup;
+  const requests = new PostgresAnswerRequests(pool, billing);
+  const prepared = await billing.prepare('alice', 'prepare-answers');
+  const active = await billing.act('alice', prepared.session.id, 'activate', 'activate-answers');
+  const server = createLocalServer({ ...createFakeDependencies(), accounts: new PostgresAccounts(pool), billing,
+    answerRequests: requests, answers: answerProvider, mode: 'local-ledger' });
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise<void>(resolve => { server.close(() => resolve()); server.closeAllConnections(); }));
+  const address = server.address();
+  assert(address && typeof address !== 'string');
+  const ask = (key: string, question = 'private question fixture', token = 'local-alice', version = active.session.command_version, signal?: AbortSignal) =>
+    fetch(`http://127.0.0.1:${address.port}/v1/sessions/${active.session.id}/answers`, {
+      method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json',
+        'idempotency-key': key, 'x-session-version': String(version) }, body: JSON.stringify({ question }), signal,
+    });
+  return { ...setup, requests, active, ask };
+}
+
+test('metered answers require ownership/current active version and generate only once per key', async t => {
+  let invocations = 0;
+  const fixture = await answerFixture(t, { async *stream() { invocations++; yield '## Short\n- **Test:** simulated.'; } });
+  const { ask, pool, billing, active } = fixture;
+  assert.equal((await ask('wrong-owner', 'question', 'local-bob')).status, 404);
+  assert.equal((await ask('stale-version', 'question', 'local-alice', 0)).status, 409);
+  assert.equal((await ask('empty-question', '')).status, 400);
+  const response = await ask('answer-once');
+  assert.equal(response.status, 200);
+  const events = await response.text();
+  assert.match(events, /event: started/); assert.match(events, /event: delta/); assert.match(events, /event: completed/);
+  assert.equal((await ask('answer-once')).status, 409);
+  assert.equal((await ask('answer-once', 'different question')).status, 409);
+  assert.equal(invocations, 1);
+  await billing.act('alice', active.session.id, 'pause', 'pause-before-answer');
+  assert.equal((await ask('answer-while-paused')).status, 409);
+  assert.equal(invocations, 1);
+  const metadata = (await pool.query('SELECT * FROM assistant.answer_requests')).rows;
+  assert.equal(metadata.length, 1); assert.equal(metadata[0].state, 'completed');
+  assert(!JSON.stringify(metadata).includes('private question fixture'));
+});
+
+test('pause then immediate resume cancels the old provider request across lifecycle transitions', async t => {
+  let providerAborted = false;
+  const fixture = await answerFixture(t, { async *stream(_question, signal) {
+    yield 'first';
+    try { await setTimeout(5000, undefined, { signal }); yield 'must-not-arrive'; }
+    finally { providerAborted = signal.aborted; }
+  } });
+  const { ask, billing, active, requests } = fixture;
+  const response = await ask('answer-interrupt');
+  const reader = response.body!.getReader();
+  let text = new TextDecoder().decode((await reader.read()).value);
+  const paused = await billing.act('alice', active.session.id, 'pause', 'pause-answer-stream');
+  await billing.act('alice', active.session.id, 'resume', 'resume-answer-stream', undefined, paused.session.command_version);
+  while (true) { const chunk = await reader.read(); if (chunk.done) break; text += new TextDecoder().decode(chunk.value); }
+  assert.match(text, /event: failed/); assert(!text.includes('event: completed')); assert(!text.includes('must-not-arrive'));
+  assert.equal(providerAborted, true);
+  const row = (await fixture.pool.query('SELECT id,state FROM assistant.answer_requests')).rows[0];
+  assert.equal(row.state, 'cancelled');
+  await assert.rejects(requests.check('alice', active.session.id, row.id), /answer_interrupted/);
+});
+
+test('lease exhaustion cuts a pending response off without additional upstream output', async t => {
+  let providerAborted = false;
+  const { ask, advance } = await answerFixture(t, { async *stream(_question, signal) {
+    try { await setTimeout(5000, undefined, { signal }); yield 'too-late'; }
+    finally { providerAborted = signal.aborted; }
+  } });
+  const response = await ask('answer-expire');
+  advance(20_000);
+  const body = await response.text();
+  assert.match(body, /event: failed/); assert(!body.includes('too-late')); assert(providerAborted);
+});
+
+test('one running request and shared user/session budgets prevent generation bursts and session-reset bypass', async t => {
+  const { requests, billing, active } = await answerFixture(t);
+  const id = await requests.claim('alice', active.session.id, 'answer-running', 'question', active.session.command_version);
+  await assert.rejects(requests.claim('alice', active.session.id, 'answer-concurrent', 'question', active.session.command_version), /answer_in_progress/);
+  await requests.finish(id, 'completed');
+  for (let i = 1; i < 20; i++) {
+    const claimed = await requests.claim('alice', active.session.id, `answer-budget-${i}`, 'question', active.session.command_version);
+    await requests.finish(claimed, 'completed');
+  }
+  await assert.rejects(requests.claim('alice', active.session.id, 'answer-budget-limit', 'question', active.session.command_version), /answer_rate_limited/);
+  await billing.act('alice', active.session.id, 'stop', 'stop-budget-session');
+  const next = await billing.prepare('alice', 'prepare-budget-next');
+  const running = await billing.act('alice', next.session.id, 'activate', 'activate-budget-next');
+  await assert.rejects(requests.claim('alice', running.session.id, 'answer-reset-bypass', 'question', running.session.command_version), /answer_rate_limited/);
+});
+
+test('output/provider failures are bounded, sanitized and release the running-request slot', async t => {
+  let calls = 0;
+  const { ask, pool } = await answerFixture(t, { async *stream() {
+    calls++;
+    if (calls === 1) yield 'x'.repeat(33_000);
+    else throw new Error('private-provider-secret');
+  } });
+  const tooLarge = await (await ask('answer-output-cap')).text();
+  assert.match(tooLarge, /answer_output_limit/); assert(!tooLarge.includes('x'.repeat(100)));
+  const failed = await (await ask('answer-provider-fail')).text();
+  assert.match(failed, /provider_failed/); assert(!failed.includes('private-provider-secret'));
+  assert.equal((await pool.query("SELECT count(*)::integer AS count FROM assistant.answer_requests WHERE state='running'")).rows[0].count, 0);
+});
+
+test('browser/client disconnect aborts upstream work and terminates request metadata', async t => {
+  let aborted = false;
+  const { ask, pool } = await answerFixture(t, { async *stream(_question, signal) {
+    try { await setTimeout(5000, undefined, { signal }); yield 'late'; }
+    finally { aborted = signal.aborted; }
+  } });
+  const controller = new AbortController();
+  const response = await ask('answer-client-close', 'question', 'local-alice', 1, controller.signal);
+  const reader = response.body!.getReader();
+  await reader.read(); controller.abort();
+  for (let i = 0; i < 50 && !aborted; i++) await setTimeout(20);
+  assert(aborted);
+  for (let i = 0; i < 50; i++) {
+    const states = await pool.query("SELECT state FROM assistant.answer_requests WHERE operation_key='answer-client-close'");
+    if (states.rows[0]?.state !== 'running') { assert.equal(states.rows[0].state, 'cancelled'); return; }
+    await setTimeout(20);
+  }
+  assert.fail('client request remained running');
+});
+
+test('request deadline and lost-server admission recovery are bounded independently of a longer session lease', async t => {
+  const { ask, advance, requests, billing, active, pool } = await answerFixture(t, { async *stream(_question, signal) {
+    await setTimeout(5000, undefined, { signal }); yield 'after-timeout';
+  } });
+  const response = await ask('answer-request-deadline');
+  advance(8001);
+  const body = await response.text();
+  assert.match(body, /answer_timeout/); assert(!body.includes('after-timeout'));
+  assert.equal((await billing.get('alice', active.session.id)).session.state, 'active');
+  const lost = await requests.claim('alice', active.session.id, 'answer-lost-server', 'question', active.session.command_version);
+  // A heartbeat extends the session; the old request's own deadline still expires.
+  const renewed = await billing.act('alice', active.session.id, 'heartbeat', 'heartbeat-request-deadline');
+  advance(8001);
+  const replacement = await requests.claim('alice', active.session.id, 'answer-new-after-loss', 'question', renewed.session.command_version);
+  await requests.finish(replacement, 'completed');
+  assert.equal((await pool.query('SELECT state FROM assistant.answer_requests WHERE id=$1', [lost])).rows[0].state, 'cancelled');
+  await assert.rejects(requests.claim('alice', active.session.id, 'answer-lost-server', 'question', renewed.session.command_version), /answer_already_processed/);
+});
+
+test('a long-lived session has a total answer budget even when its per-minute rate stays low', async t => {
+  const { requests, billing, active, advance } = await answerFixture(t);
+  let current = active;
+  for (let i = 0; i < 30; i++) {
+    const id = await requests.claim('alice', active.session.id, `long-session-answer-${i}`, 'question', current.session.command_version);
+    await requests.finish(id, 'completed');
+    advance(5000);
+    current = await billing.act('alice', active.session.id, 'heartbeat', `long-session-heartbeat-${i}`);
+  }
+  await assert.rejects(requests.claim('alice', active.session.id, 'long-session-over-limit', 'question', current.session.command_version), /answer_budget_exhausted/);
 });

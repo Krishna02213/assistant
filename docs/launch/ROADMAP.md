@@ -123,3 +123,11 @@ integrating rather than treating these links as a verified implementation.
 - [Supabase Google authentication](https://supabase.com/docs/guides/auth/social-sign-in/auth-google)
 - [AssemblyAI temporary-token guidance](https://support.assemblyai.com/articles/1706304778-resolving-not-authorized-error-when-generating-temporary-tokens-for-streaming-transcription)
 - [Apple notarization](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution)
+
+## Additional 2026-11-18 completion
+
+Credit-gated simulated answer streaming is connected to the Mac preview, with
+request deduplication, per-user/session limits and lifecycle cancellation. Existing
+answer-card formatting is reused. This is a local typed-question slice of guarded
+provider integration; real Claude/audio and the main overlay remain pending.
+[Details](METERED_ANSWERS.md).

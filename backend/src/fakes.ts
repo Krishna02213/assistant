@@ -1,4 +1,5 @@
 import type { Account, AccountRepository, AnswerProvider, Dependencies, IdentityProvider, Wallet } from './contracts.ts';
+import { setTimeout } from 'node:timers/promises';
 
 // Public development fixtures, not passwords or production credentials.
 export class FakeIdentityProvider implements IdentityProvider {
@@ -37,15 +38,21 @@ export class MemoryAccounts implements AccountRepository {
 }
 
 export class FakeAnswerProvider implements AnswerProvider {
+  private delayMs: number;
+  constructor(delayMs = 0) { this.delayMs = delayMs; }
   async *stream(_question: string, signal: AbortSignal) {
     // Intentionally canned. Do not send data to a provider or echo private inputs.
     for (const chunk of [
       '## Short\n- **Local demo:** This is a simulated answer.\n',
       '## Detailed\n### Backend connection\n- **Transport:** The local API streamed this text.\n',
-      '## Notes\n- **Simulation:** No Claude call or real credit deduction occurred.\n',
+      '## Notes\n- **Simulation:** No Claude call or real payment occurred. A timed test session consumes test minutes.\n',
     ]) {
       if (signal.aborted) return;
-      yield chunk;
+      if (!this.delayMs) { yield chunk; continue; }
+      for (const part of chunk.match(/[\s\S]{1,24}/g) ?? []) {
+        try { await setTimeout(this.delayMs, undefined, { signal }); } catch { return; }
+        yield part;
+      }
     }
   }
 }

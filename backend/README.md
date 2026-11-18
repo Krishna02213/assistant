@@ -144,3 +144,11 @@ Design: [architecture](../docs/launch/ARCHITECTURE.md),
 Runtime reference: [Node TypeScript support](https://nodejs.org/api/typescript.html).
 Database references: [node-postgres transactions](https://node-postgres.com/features/transactions),
 [PostgreSQL row security](https://www.postgresql.org/docs/current/ddl-rowsecurity.html).
+
+## Metered simulated answers
+
+Local-ledger mode now enables POST /v1/sessions/{id}/answers with active ownership,
+command version, request deduplication, concurrency/rate/session/output limits and
+lease-aware cancellation. It uses only a delayed canned provider. Local-supabase
+paid providers remain disabled. Migration 006 stores metadata, not question/answer
+bodies. See [setup and limits](../docs/launch/METERED_ANSWERS.md).

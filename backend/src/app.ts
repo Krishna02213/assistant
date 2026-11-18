@@ -5,6 +5,7 @@ import type { Dependencies } from './contracts.ts';
 import { AccountDisabledError, AuthUnavailableError, SessionRevokedError } from './auth.ts';
 import { BillingError } from './billing.ts';
 import type { SessionAction } from './billing.ts';
+import { streamMeteredAnswer } from './answer-stream.ts';
 
 class ApiError extends Error {
   status: number;
@@ -72,6 +73,8 @@ export function createLocalServer(deps: Dependencies) {
         routes.set('/v1/auth/logout', 'POST');
       } else if (!deps.billing) { routes.set('/dev/answers', 'POST'); }
       const sessionMatch = /^\/v1\/sessions\/([0-9a-f-]{36})(?:\/(activate|heartbeat|pause|resume|stop))?$/.exec(req.url ?? '');
+      const answerMatch = /^\/v1\/sessions\/([0-9a-f-]{36})\/answers$/.exec(req.url ?? '');
+      if (answerMatch && deps.answerRequests && deps.billing) routes.set(req.url!, 'POST');
       if (deps.billing) {
         routes.set('/v1/sessions', 'POST');
         routes.set('/v1/sessions/current', 'GET');
@@ -112,6 +115,16 @@ export function createLocalServer(deps: Dependencies) {
         await deps.auth.revokeSession(identity.userId, identity.sessionId);
         await deps.billing?.stopCurrent(identity.userId);
         json(res, 200, { signed_out: true, scope: 'backend_session' });
+      } else if (answerMatch && deps.answerRequests && deps.billing) {
+        const question = await readQuestion(req);
+        const key = req.headers['idempotency-key'];
+        const version = req.headers['x-session-version'];
+        if (version === undefined) throw new ApiError(428, 'session_version_required');
+        if (typeof version !== 'string' || !/^\d{1,10}$/.test(version) || Number(version) > 2_147_483_647) throw new ApiError(400, 'invalid_session_version');
+        const claimed = await deps.answerRequests.claim(account.id, answerMatch[1], typeof key === 'string' ? key : '', question, Number(version), identity.sessionId);
+        await streamMeteredAnswer({ store: deps.answerRequests, provider: deps.answers, userId: account.id,
+          sessionId: answerMatch[1], requestId: claimed, authSessionId: identity.sessionId,
+          tokenExpiresAt: identity.expiresAt, now: deps.now, question, response: res, clientSignal: abort.signal });
       } else if (deps.billing && req.url?.startsWith('/v1/sessions')) {
         if (req.method === 'POST' && (req.headers['transfer-encoding'] || Number(req.headers['content-length'] ?? 0) > 0)) {
           throw new ApiError(400, 'body_not_allowed');
