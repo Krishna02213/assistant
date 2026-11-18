@@ -6,6 +6,7 @@ Launch development is tracked in the private **assistant** repository. See the
 The existing Mac app below still uses its original personal API-key flow while
 the commercial account, billing and backend integration are developed.
 For the separate local Mac account interface, see [Account Preview setup](docs/launch/MAC_ACCOUNT_PREVIEW.md).
+For the local credit ledger and timed-session backend, see [session setup](docs/launch/CREDIT_SESSIONS.md).
 
 A native macOS overlay for live technical interviews. It transcribes the microphone and the call audio, detects when
 the interviewer has finished a question, and streams an answer from Claude as Short and Detailed bullet points with

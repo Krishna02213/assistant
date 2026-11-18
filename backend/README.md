@@ -5,8 +5,9 @@ identity handoff with PostgreSQL account provisioning. It does not connect to th
 Mac app yet. The default `local-fake` mode uses simulated accounts, wallets and
 answers in memory; its state resets on restart. Optional `local-supabase` mode
 requires project configuration and uses verified identities/persisted accounts.
-Google/OTP client flows, credit ledger, billing, checkout and AI provider access
-are not implemented. No customer funds belong in this local development setup.
+The credit ledger and timed-session backend are available with simulated services.
+Google/OTP client flows, subscription checkout and AI provider access are not
+implemented. No customer funds belong in this local development setup.
 Demo answers are deliberately under `/dev`, outside the future paid
 session routes, and do not deduct even simulated credit.
 
@@ -27,6 +28,12 @@ ASSISTANT_BACKEND_MODE=local-fake npm start
 The server binds only to `127.0.0.1:8787`. Set `PORT` to another unoccupied port
 between 1024 and 65535 if needed. Stop with Ctrl-C. Explicit local mode is required;
 production NODE_ENV is rejected. Do not publish or tunnel this server.
+
+For persistent sample credits and timed sessions without Supabase, use
+`local-ledger` mode. See [credit/session setup](../docs/launch/CREDIT_SESSIONS.md)
+for migrations, one-time sample grants and `session:smoke`. It does not call AI,
+capture audio or accept payments. The prior Mac account preview still uses only
+`local-fake`; timed sessions are not connected to its UI yet.
 
 In another terminal:
 
@@ -51,8 +58,8 @@ exercise access errors. In fake mode only `/v1/me`, `/v1/wallet`, `/health` and
 
 See [AUTH_SETUP.md](../docs/launch/AUTH_SETUP.md) for public project configuration,
 the bootstrap/logout contract, limits and remaining Google/email OTP setup.
-`local-supabase` mode disables all `/dev` answer routes and never falls back to fake
-tokens. It verifies signed tokens and the current confirmed provider user before
+`local-supabase` and `local-ledger` modes disable all `/dev` answer routes. Managed
+auth never falls back to fake tokens. It verifies signed tokens and the current confirmed provider user before
 provisioning one account/wallet. Login cannot assign roles, reset balances or revive
 disabled accounts. Backend logout persists a session-ID block, including for
 refreshed tokens. Provider signout and Mac Keychain integration are separate work.
@@ -104,10 +111,16 @@ owner bypasses RLS; before hosted integration, introduce a least-privilege backe
 role. There is no direct customer database access.
 Do not insert real customers or money into this development database.
 
+The third/fourth migrations add session leases, idempotency, an append-only ledger
+and protected wallet projections. Grants enter through trusted server code only;
+future verified subscription invoices will supply the included seconds. Direct
+balance edits are rejected; refunds and period-expiry policies remain unimplemented.
+
 `PostgresAccounts` provides parameterized reads, transactional verified account
 provisioning and persistent session revocation. It is wired only into optional
 `local-supabase` mode. The second migration adds default-deny revoked-session
-storage. Wallet/ledger mutations and paid session enforcement remain future work.
+storage. `PostgresBilling` supplies reservations, metering, pause/resume, expiry and
+settlement. Real provider readiness, cancellation and paid service enforcement remain future work.
 
 ## Extension points
 
@@ -120,8 +133,8 @@ The [Mac account preview](../docs/launch/MAC_ACCOUNT_PREVIEW.md) can now exercis
 this server's local-fake mode without provider configuration.
 Next: configure the managed project and connect real Mac Google/email OTP login,
 callbacks, refresh and Keychain handling. Type checks, migrations and backend
-authentication tests are available locally; paid sessions remain unimplemented.
-Build real ledger/session authorization before replacing demo answers with Claude.
+authentication/session tests are available locally; paid services remain disabled.
+Connect upstream readiness/cancellation and native meter controls before live usage.
 Never enable fake tokens or `/dev/answers` in a production application.
 
 Design: [architecture](../docs/launch/ARCHITECTURE.md),

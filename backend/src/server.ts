@@ -3,10 +3,11 @@ import { createFakeDependencies } from './fakes.ts';
 import { SupabaseIdentityProvider } from './auth.ts';
 import { createLocalPool, PostgresAccounts } from './database.ts';
 import type { Dependencies } from './contracts.ts';
+import { PostgresBilling } from './billing.ts';
 
 // Fail closed: these fixtures have no production identity or billing enforcement.
 const mode = process.env.ASSISTANT_BACKEND_MODE;
-if (!['local-fake', 'local-supabase'].includes(mode ?? '') ||
+if (!['local-fake', 'local-supabase', 'local-ledger'].includes(mode ?? '') ||
     (process.env.NODE_ENV && process.env.NODE_ENV !== 'development' && process.env.NODE_ENV !== 'test')) {
   throw new Error('Set ASSISTANT_BACKEND_MODE; this server only supports local development.');
 }
@@ -21,13 +22,27 @@ if (mode === 'local-supabase') {
     publishableKey: process.env.SUPABASE_PUBLISHABLE_KEY ?? '' });
   pool = createLocalPool();
   const accounts = new PostgresAccounts(pool);
-  dependencies = { identity, accounts, auth: accounts, now: Date.now,
+  dependencies = { identity, accounts, auth: accounts, billing: new PostgresBilling(pool), now: Date.now,
     answers: { async *stream() { throw new Error('Paid providers are disabled.'); } } };
+} else if (mode === 'local-ledger') {
+  pool = createLocalPool();
+  dependencies = { ...createFakeDependencies(), accounts: new PostgresAccounts(pool),
+    billing: new PostgresBilling(pool), mode: 'local-ledger' };
 } else { dependencies = createFakeDependencies(); }
 const server = createLocalServer(dependencies);
+let reconciling = false;
+const reconciler = dependencies.billing ? setInterval(async () => {
+  if (reconciling) return;
+  reconciling = true;
+  try { await dependencies.billing!.reconcileExpired(); }
+  catch { console.error('Local session reconciliation failed; it will retry.'); }
+  finally { reconciling = false; }
+}, 5000) : undefined;
+reconciler?.unref();
 server.on('error', () => {
   console.error('Local backend could not listen. Check that PORT is available.');
   process.exitCode = 1;
+  clearInterval(reconciler);
   void pool?.end();
 });
 server.listen(port, '127.0.0.1', () => {
@@ -35,6 +50,7 @@ server.listen(port, '127.0.0.1', () => {
 });
 for (const signal of ['SIGINT', 'SIGTERM'] as const) {
   process.once(signal, () => {
+    clearInterval(reconciler);
     server.close(() => { void pool?.end(); });
     server.closeAllConnections();
   });

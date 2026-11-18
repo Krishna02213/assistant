@@ -1,5 +1,11 @@
 # Incremental execution roadmap
 
+2026-11-18 product decision: one bundled subscription includes the app and an
+allowance of managed AI/transcription minutes. The credit/session backend is now
+implemented and tested locally, including one-time invoice-source grants and timed
+leases. [Scope and setup](CREDIT_SESSIONS.md). Subscription checkout/renewals,
+native timer integration and actual provider usage are not connected yet.
+
 ## Current target: ten working days, app plus download website
 
 Agreed after the original milestone breakdown. These are delivery targets, subject
@@ -10,10 +16,10 @@ The numbered parts below remain the detailed implementation checklist.
 | --- | --- |
 | 1 | Database/backend foundation and final product rules |
 | 2 | Google/email OTP and account management |
-| 3 | Credit wallet, packages and session metering |
+| 3 | Credit wallet, included subscription allowance and session metering |
 | 4 | Secure Claude/transcription backend integration using fakes until authorized |
 | 5 | Connect existing Mac features to accounts and entitlement |
-| 6 | Payment sandbox, top-ups, history and refund handling |
+| 6 | Subscription payment sandbox, renewal grants, history and refund handling |
 | 7 | Product/pricing/download/support/policy website |
 | 8 | Website-to-app purchase and usage flow |
 | 9 | Authorized live checks, recovery tests and fixes |

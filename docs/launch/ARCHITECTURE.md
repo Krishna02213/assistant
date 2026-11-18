@@ -1,6 +1,11 @@
 # Backend and integration design
 
-Status: design only. No schema migrations, services or credentials are created.
+Status: reference design, with an implemented local subset tracked in PROGRESS.md.
+Accounts, auth-session revocation, credit ledger, wallet projections, idempotency
+and timed session leases now have migrations/services/tests. Current implementation
+uses `billing_sessions` and reservation fields plus ledger entries, rather than the
+proposed separate reservation table below. [Credit/session details](CREDIT_SESSIONS.md).
+Hosted identity, real payments/providers, native metering and deployment remain work.
 
 ## Proposed components
 

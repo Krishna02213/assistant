@@ -17,8 +17,12 @@ export function localDatabaseURL(value = process.env.ASSISTANT_DATABASE_URL): st
 }
 
 export function createLocalPool(value?: string): Pool {
-  return new Pool({ connectionString: localDatabaseURL(value), max: 4,
+  const pool = new Pool({ connectionString: localDatabaseURL(value), max: 4,
     connectionTimeoutMillis: 3000, idleTimeoutMillis: 1000, statement_timeout: 5000 });
+  // Idle sockets can close during local DB restarts. pg discards that client;
+  // an error listener prevents an unhandled event from terminating the server.
+  pool.on('error', () => console.error('Local database connection lost; subsequent requests will reconnect or fail closed.'));
+  return pool;
 }
 
 // Every read scopes to the verified identity subject. No email

@@ -10,6 +10,16 @@ macOS 14.2 minimum until compatibility testing establishes the release matrix.
 Customer journey: download → sign in → buy minutes → grant permissions → start
 session → see remaining time → stop or top up.
 
+Updated owner decision (2026-11-18): offer **one subscription payment** that includes
+the app, an allowance of minutes, Claude and transcription usage within that
+allowance. Users do not buy a separate Claude subscription or enter provider keys.
+The company pays its providers from its own funded API account; no Claude account
+credits are transferred to customers. Verified subscription invoices will grant
+app seconds automatically. Price, renewal interval, allowance and rollover/expiry
+are still undecided. Extra top-ups are optional future work, not a required launch
+purchase. Older package examples below are provisional, superseded for the initial
+offer by this bundled subscription decision.
+
 Preserve live mic/call transcripts, interviewer labels, automatic/manual spoken
 question detection, streamed Short/Detailed/Notes answers, code rendering,
 typed questions, screenshot answers, local window OCR with review before answer,
@@ -36,8 +46,8 @@ availability and an explicit pricing policy before release.
 
 ## Credits and time
 
-- Display minutes; store integer seconds. Proposed packages: 10, 20 and 60 minutes.
-  Package prices, taxes, currency and expiry are not yet decided.
+- Display minutes; store integer seconds. The subscription grants its configured
+  allowance per verified billing cycle. Price, taxes, currency and expiry are undecided.
 - The server ledger owns the balance. The app's countdown is an estimate refreshed
   from the server, not proof of entitlement.
 - Starting with no balance is rejected. Preparing permissions/connections is free.
@@ -46,7 +56,9 @@ availability and an explicit pricing policy before release.
   declares its required services explicitly. Never silently charge for a degraded
   audio session. Failed preparation releases all reservations.
 - While active, time is consumed even during silence. Show this before Start.
-- Pause stops billing and closes paid streams. Resume requires a new valid lease.
+- Pause stops billing and closes paid streams. A fractional second may remain
+  reserved until final settlement so repeated pauses cannot cause extra rounding.
+  Resume requires a new valid lease.
   Stop ends the session. Paused time does not count.
 - Aggregate active durations at millisecond precision within a session and round
   up to whole seconds once on settlement, capped by reserved credit. Avoid
@@ -104,7 +116,7 @@ Screen-share exclusion remains best effort, never a promise of invisibility.
 | --- | --- | --- |
 | OTP channel and relationship to Google | Email, alternative login | Authentication integration |
 | Business location and first markets | Unspecified | Payment provider selection |
-| Currency, packages, price, expiry and refunds | Prepaid 10/20/60 minutes | Checkout |
+| Subscription currency, allowance, price, renewal, rollover and refunds | One bundled subscription; values TBD | Checkout |
 | Identity/database provider | Supabase Auth + PostgreSQL | Hosted authentication |
 | API hosting | Container host supporting long-lived sockets | Hosted streaming |
 | Default/premium models and usage limits | Measure before setting | Paid beta |

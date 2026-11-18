@@ -3,6 +3,8 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { randomUUID } from 'node:crypto';
 import type { Dependencies } from './contracts.ts';
 import { AccountDisabledError, AuthUnavailableError, SessionRevokedError } from './auth.ts';
+import { BillingError } from './billing.ts';
+import type { SessionAction } from './billing.ts';
 
 class ApiError extends Error {
   status: number;
@@ -43,7 +45,7 @@ function json(res: ServerResponse, status: number, body: unknown) {
 }
 
 export function createLocalServer(deps: Dependencies) {
-  const mode = deps.auth ? 'local-supabase' : 'local-fake';
+  const mode = deps.mode ?? (deps.auth ? 'local-supabase' : 'local-fake');
   const server = createServer(async (req, res) => {
     const requestId = randomUUID();
     const abort = new AbortController();
@@ -59,7 +61,7 @@ export function createLocalServer(deps: Dependencies) {
         throw new ApiError(403, 'local_only');
       }
       if (req.url === '/health' && req.method === 'GET') {
-        json(res, 200, { status: 'ok', mode, persistence: deps.auth ? 'postgres' : 'memory', billing_enabled: false });
+        json(res, 200, { status: 'ok', mode, persistence: deps.auth || deps.billing ? 'postgres' : 'memory', billing_enabled: false });
         return;
       }
       const routes = new Map([
@@ -68,7 +70,13 @@ export function createLocalServer(deps: Dependencies) {
       if (deps.auth) {
         routes.set('/v1/auth/bootstrap', 'POST');
         routes.set('/v1/auth/logout', 'POST');
-      } else { routes.set('/dev/answers', 'POST'); }
+      } else if (!deps.billing) { routes.set('/dev/answers', 'POST'); }
+      const sessionMatch = /^\/v1\/sessions\/([0-9a-f-]{36})(?:\/(activate|heartbeat|pause|resume|stop))?$/.exec(req.url ?? '');
+      if (deps.billing) {
+        routes.set('/v1/sessions', 'POST');
+        routes.set('/v1/sessions/current', 'GET');
+        if (sessionMatch) routes.set(req.url!, sessionMatch[2] ? 'POST' : 'GET');
+      }
       const method = routes.get(req.url ?? '');
       if (!method) throw new ApiError(404, 'not_found');
       if (req.method !== method) {
@@ -86,6 +94,7 @@ export function createLocalServer(deps: Dependencies) {
         }
         if (await deps.auth.isSessionRevoked(identity.userId, identity.sessionId)) {
           if (req.url === '/v1/auth/logout') {
+            await deps.billing?.stopCurrent(identity.userId);
             json(res, 200, { signed_out: true, scope: 'backend_session' });
             return;
           }
@@ -101,10 +110,27 @@ export function createLocalServer(deps: Dependencies) {
       if (!account || account.status !== 'active') throw new ApiError(403, 'account_disabled');
       if (req.url === '/v1/auth/logout' && deps.auth && identity.sessionId) {
         await deps.auth.revokeSession(identity.userId, identity.sessionId);
+        await deps.billing?.stopCurrent(identity.userId);
         json(res, 200, { signed_out: true, scope: 'backend_session' });
+      } else if (deps.billing && req.url?.startsWith('/v1/sessions')) {
+        if (req.method === 'POST' && (req.headers['transfer-encoding'] || Number(req.headers['content-length'] ?? 0) > 0)) {
+          throw new ApiError(400, 'body_not_allowed');
+        }
+        const rawKey = req.headers['idempotency-key'];
+        const key = typeof rawKey === 'string' ? rawKey : '';
+        if (req.url === '/v1/sessions') {
+          json(res, 200, await deps.billing.prepare(account.id, key, identity.sessionId));
+        } else if (req.url === '/v1/sessions/current') {
+          json(res, 200, { current: await deps.billing.current(account.id, identity.sessionId) });
+        } else if (sessionMatch?.[2]) {
+          json(res, 200, await deps.billing.act(account.id, sessionMatch[1], sessionMatch[2] as SessionAction, key, identity.sessionId));
+        } else if (sessionMatch) {
+          json(res, 200, await deps.billing.get(account.id, sessionMatch[1], identity.sessionId));
+        }
       } else if (req.url === '/v1/me') {
-        json(res, 200, { account, mode, capabilities: { paid_sessions: false, demo_answers: !deps.auth } });
+        json(res, 200, { account, mode, capabilities: { paid_sessions: false, demo_answers: !deps.auth && !deps.billing } });
       } else if (req.url === '/v1/wallet') {
+        await deps.billing?.current(account.id, identity.sessionId);
         const wallet = await deps.accounts.getWallet(account.id);
         if (!wallet) throw new ApiError(503, 'wallet_unavailable');
         json(res, 200, { ...wallet, simulated: !deps.auth, server_time: new Date(deps.now()).toISOString() });
@@ -124,7 +150,7 @@ export function createLocalServer(deps: Dependencies) {
       }
     } catch (error) {
       if (res.destroyed) return;
-      const failure = error instanceof ApiError ? error : error instanceof AuthUnavailableError ?
+      const failure = error instanceof ApiError || error instanceof BillingError ? error : error instanceof AuthUnavailableError ?
         new ApiError(503, 'auth_unavailable') : error instanceof AccountDisabledError ?
           new ApiError(403, 'account_disabled') : error instanceof SessionRevokedError ?
             new ApiError(401, 'session_revoked') : new ApiError(500, 'internal_error');

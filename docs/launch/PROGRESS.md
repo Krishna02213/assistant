@@ -1,5 +1,47 @@
 # Launch work progress
 
+## 2026-11-18 — Credit ledger and timed-session backend completed locally
+
+Owner confirmed one customer subscription should bundle app access and included
+Claude/transcription usage; customers do not supply provider keys or pay Claude
+separately. Recorded that decision in PRODUCT.md. The company still funds its
+provider account. No Claude calls are permitted without explicit authorization.
+
+Implemented PostgreSQL credit entries, wallet projection guards, unique invoice-
+source grants and idempotent session operations. Server-controlled timing supports
+free preparation, activation, heartbeats, pause/resume, final rounding, stop,
+exhaustion and lease expiry. At most one open session owns an account's credit.
+Pauses preserve at most one fractional second, avoiding extra rounding. A periodic
+worker reconciles expired sessions and handles disabled accounts without billing
+beyond the lease. Managed logout revokes access before closing the open meter.
+
+Added `local-ledger` development mode with persisted sample accounts and balances,
+explicit one-time seed grants and a running-server smoke command. No customer
+route grants credits or accepts quantities/client time. Future verified subscription
+invoice handling will map a trusted plan to `grantIncludedSeconds`; actual invoice
+verification, subscription lifecycle, refunds and expiry are not implemented.
+
+Verification: strict TypeScript checking and all 38 tests passed (20 offline/API
+checks + 18 PostgreSQL integration tests). New checks cover duplicate/concurrent
+grants, competing sessions, exact retries, pause/resume fractions, no startup charge,
+lost-session caps, exhaustion, cross-user access, direct balance/ledger edits,
+transaction rollback, disabled/revoked accounts and signed-user logout settlement.
+Running-server smoke consumed one simulated second and verified stop retry and
+reseeding do not deduct/grant twice. Temporary test DBs were cleaned up without
+force; the local HTTP server and Compose database were stopped after verification.
+
+Migrations 003/004 were applied locally without editing already-applied SQL. No
+payment was taken, customer credit created, paid provider contacted, hosted auth
+configured or deployment performed. The Desktop app and existing Mac preview were
+unchanged. Backend changes, instructions and decisions are committed/pushed through
+the private repository workflow. [Run and exact scope](CREDIT_SESSIONS.md).
+
+Next slice: connect native timer controls and ordered/recoverable commands to this
+local meter, followed by metered fake-provider requests. Before real charging,
+implement upstream readiness/cancellation, provider budgets, payment verification,
+subscription policies and production database roles. Native billing, Google/OTP
+and website/payment launch gates remain incomplete.
+
 ## 2026-11-17 — Mac local account interface completed
 
 Owner confirmed there is no Supabase project and requested continued local work.

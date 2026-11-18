@@ -9,6 +9,8 @@ import { createLocalPool, localDatabaseURL, PostgresAccounts } from '../src/data
 import { migrate } from '../src/migrations.ts';
 import { createLocalServer } from '../src/app.ts';
 import { provider, token, subject, sessionId } from './auth-fixture.ts';
+import { PostgresBilling } from '../src/billing.ts';
+import { createFakeDependencies } from '../src/fakes.ts';
 
 // Each test gets its own generated DB. Never truncate the development database.
 async function database(t: TestContext) {
@@ -18,7 +20,7 @@ async function database(t: TestContext) {
   let pool: ReturnType<typeof createLocalPool> | undefined;
   t.after(async () => {
     await pool?.end();
-    try { await admin.query(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`); }
+    try { await admin.query(`DROP DATABASE IF EXISTS "${name}"`); }
     finally { await admin.end(); }
   });
   await admin.query(`CREATE DATABASE "${name}"`);
@@ -31,10 +33,10 @@ async function database(t: TestContext) {
 test('fresh migrations apply once, remain stable, and serialize concurrent runners', async t => {
   const pool = await database(t);
   const results = await Promise.all([migrate(pool), migrate(pool)]);
-  assert.equal(results.flat().length, 2);
+  assert.equal(results.flat().length, 4);
   assert.deepEqual(await migrate(pool), []);
   const history = await pool.query('SELECT name FROM assistant_meta.migrations');
-  assert.deepEqual(history.rows, [{ name: '001_accounts_wallets.sql' }, { name: '002_auth_sessions.sql' }]);
+  assert.deepEqual(history.rows, [{ name: '001_accounts_wallets.sql' }, { name: '002_auth_sessions.sql' }, { name: '003_credit_sessions.sql' }, { name: '004_wallet_projection_guard.sql' }]);
 });
 
 test('account and wallet storage persists across pools and scopes lookups to subject', async t => {
@@ -83,14 +85,18 @@ test('edited migrations fail and a later failed migration rolls back all its cha
   const first = await readFile(new URL('../migrations/001_accounts_wallets.sql', import.meta.url), 'utf8');
   const second = await readFile(new URL('../migrations/002_auth_sessions.sql', import.meta.url), 'utf8');
   await writeFile(join(directory, '002_auth_sessions.sql'), second);
+  const third = await readFile(new URL('../migrations/003_credit_sessions.sql', import.meta.url), 'utf8');
+  await writeFile(join(directory, '003_credit_sessions.sql'), third);
+  const fourth = await readFile(new URL('../migrations/004_wallet_projection_guard.sql', import.meta.url), 'utf8');
+  await writeFile(join(directory, '004_wallet_projection_guard.sql'), fourth);
   await writeFile(join(directory, '001_accounts_wallets.sql'), first + '\n-- edited');
   await assert.rejects(migrate(pool, directory), /history differs/);
   await writeFile(join(directory, '001_accounts_wallets.sql'), first);
-  await writeFile(join(directory, '003_failure.sql'),
+  await writeFile(join(directory, '005_failure.sql'),
     'CREATE TABLE assistant.must_rollback(id integer); SELECT * FROM assistant.no_such_table;');
   await assert.rejects(migrate(pool, directory));
   assert.equal((await pool.query("SELECT to_regclass('assistant.must_rollback') AS table_name")).rows[0].table_name, null);
-  assert.equal((await pool.query('SELECT count(*)::integer AS count FROM assistant_meta.migrations')).rows[0].count, 2);
+  assert.equal((await pool.query('SELECT count(*)::integer AS count FROM assistant_meta.migrations')).rows[0].count, 4);
   assert.deepEqual(await migrate(pool), []);
 });
 
@@ -103,8 +109,8 @@ test('concurrent provisioning creates one account/wallet and preserves balances 
   await Promise.all(Array.from({ length: 6 }, () => repository.provision(identity)));
   assert.equal((await pool.query('SELECT count(*)::integer AS count FROM assistant.accounts')).rows[0].count, 1);
   assert.deepEqual(await repository.getWallet(subject), { available_seconds: 0, reserved_seconds: 0 });
-  // Direct fixture setup, not a production balance/role mutation API.
-  await pool.query('UPDATE assistant.wallets SET available_seconds=120 WHERE user_id=$1', [subject]);
+  // Trusted fixture grant, not a customer balance/role mutation API.
+  await new PostgresBilling(pool).grantIncludedSeconds(subject, 'fixture-admin-minutes', 120);
   await pool.query("UPDATE assistant.accounts SET role='admin' WHERE user_id=$1", [subject]);
   const account = await repository.provision({ ...identity, email: 'updated@example.invalid' });
   assert.equal(account.email, 'updated@example.invalid');
@@ -134,7 +140,9 @@ test('HTTP bootstrap uses signed identity, then logout blocks the same and refre
   const pool = await database(t);
   await migrate(pool);
   const accounts = new PostgresAccounts(pool);
-  const server = createLocalServer({ identity: provider(), accounts, auth: accounts, now: Date.now,
+  let meterNow = 1_000_000;
+  const billing = new PostgresBilling(pool, () => meterNow);
+  const server = createLocalServer({ identity: provider(), accounts, auth: accounts, billing, now: Date.now,
     answers: { async *stream() { throw new Error('must never call an AI'); } } });
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
   t.after(() => new Promise<void>(resolve => {
@@ -159,9 +167,16 @@ test('HTTP bootstrap uses signed identity, then logout blocks the same and refre
   assert.equal((await request('/v1/me')).status, 200);
   assert.equal((await request('/v1/wallet')).status, 200);
   assert.equal((await request('/dev/answers', { method: 'POST' })).status, 404);
+  await billing.grantIncludedSeconds(subject, 'signed-user-fixture-invoice', 60);
+  const metered = await billing.prepare(subject, 'prepare-signed-user', sessionId);
+  await billing.act(subject, metered.session.id, 'activate', 'activate-signed-user', sessionId);
+  meterNow += 1200;
   assert.equal((await request('/v1/auth/logout', { method: 'POST' })).status, 200);
   assert.equal((await request('/v1/auth/logout', { method: 'POST' })).status, 200);
   assert.equal((await request('/v1/me')).status, 401);
+  assert.equal((await billing.get(subject, metered.session.id)).session.state, 'stopped');
+  assert.deepEqual(await accounts.getWallet(subject), { available_seconds: 58, reserved_seconds: 0 });
+  await assert.rejects(billing.prepare(subject, 'prepare-after-logout', sessionId), /session_revoked/);
   const refreshed = await token({ jti: 'refreshed-access-token' });
   assert.equal((await request('/v1/auth/bootstrap', { method: 'POST' }, refreshed)).status, 401);
   assert.equal((await request('/v1/me', {}, await token({ session_id: '33333333-3333-4333-8333-333333333333' }))).status, 200);
@@ -205,4 +220,190 @@ test('unprivileged database roles cannot read account rows or modify wallet bala
     await client.query('ROLLBACK'); // Also removes the test role and grants.
     client.release();
   }
+});
+
+async function billingFixture(t: TestContext, seconds = 60) {
+  const pool = await database(t);
+  await migrate(pool);
+  await pool.query(`INSERT INTO assistant.accounts(user_id,email) VALUES
+    ('alice','alice@example.invalid'),('bob','bob@example.invalid')`);
+  await pool.query("INSERT INTO assistant.wallets(user_id) VALUES ('alice'),('bob')");
+  let now = 1_000_000;
+  const billing = new PostgresBilling(pool, () => now);
+  if (seconds) await billing.grantIncludedSeconds('alice', 'fixture-invoice', seconds);
+  return { pool, billing, advance: (ms: number) => { now += ms; }, now: () => now };
+}
+
+async function assertLedger(pool: ReturnType<typeof createLocalPool>, userId = 'alice') {
+  const sums = (await pool.query(`SELECT coalesce(sum(available_delta),0)::integer AS available_seconds,
+    coalesce(sum(reserved_delta),0)::integer AS reserved_seconds FROM assistant.credit_ledger WHERE user_id=$1`, [userId])).rows[0];
+  const wallet = await new PostgresAccounts(pool).getWallet(userId);
+  assert.deepEqual(sums, wallet);
+  assert(wallet && wallet.available_seconds >= 0 && wallet.reserved_seconds >= 0);
+}
+
+test('included subscription seconds are granted once under concurrent retries, without customer grant API', async t => {
+  const { pool, billing } = await billingFixture(t, 0);
+  await Promise.all(Array.from({ length: 5 }, () => billing.grantIncludedSeconds('alice', 'provider-invoice-cycle-1', 600)));
+  assert.equal((await new PostgresAccounts(pool).getWallet('alice'))?.available_seconds, 600);
+  await assert.rejects(billing.grantIncludedSeconds('alice', 'provider-invoice-cycle-1', 1200), /idempotency_conflict/);
+  await assert.rejects(billing.grantIncludedSeconds('bob', 'provider-invoice-cycle-1', 600));
+  assert.equal((await new PostgresAccounts(pool).getWallet('bob'))?.available_seconds, 0);
+  await billing.grantIncludedSeconds('alice', 'provider-invoice-cycle-2', 600);
+  assert.equal((await new PostgresAccounts(pool).getWallet('alice'))?.available_seconds, 1200);
+  await assertLedger(pool);
+});
+
+test('startup is free, pause holds fractional credit, and final rounding happens once across resumes', async t => {
+  const { pool, billing, advance } = await billingFixture(t);
+  const prepared = await billing.prepare('alice', 'prepare-main');
+  assert.equal(prepared.session.state, 'preparing');
+  assert.equal(prepared.session.charged_seconds, 0);
+  advance(10_000);
+  await billing.act('alice', prepared.session.id, 'activate', 'activate-main');
+  advance(1250);
+  const heartbeat = await billing.act('alice', prepared.session.id, 'heartbeat', 'heartbeat-main');
+  assert.equal(heartbeat.session.charged_seconds, 1);
+  advance(250);
+  const paused = await billing.act('alice', prepared.session.id, 'pause', 'pause-main');
+  assert.equal(paused.session.active_ms, 1500);
+  assert.equal(paused.session.reserved_seconds, 1);
+  advance(100_000);
+  assert.equal((await billing.get('alice', prepared.session.id)).session.active_ms, 1500);
+  await billing.act('alice', prepared.session.id, 'resume', 'resume-main');
+  advance(250);
+  const stopped = await billing.act('alice', prepared.session.id, 'stop', 'stop-main');
+  assert.equal(stopped.session.active_ms, 1750);
+  assert.equal(stopped.session.charged_seconds, 2);
+  assert.deepEqual(stopped.wallet, { available_seconds: 58, reserved_seconds: 0 });
+  assert.deepEqual(await billing.act('alice', prepared.session.id, 'stop', 'stop-main'), stopped);
+  await assertLedger(pool);
+});
+
+test('only one concurrent session can reserve a wallet; retries do not create extra sessions', async t => {
+  const { pool, billing } = await billingFixture(t);
+  const results = await Promise.allSettled(Array.from({ length: 5 }, (_, i) => billing.prepare('alice', `prepare-${i}`)));
+  assert.equal(results.filter(result => result.status === 'fulfilled').length, 1);
+  assert(results.filter(result => result.status === 'rejected').every(result => result.reason.code === 'session_conflict'));
+  const first = await billing.current('alice');
+  assert(first);
+  assert.equal(first.wallet.reserved_seconds, 15);
+  await assert.rejects(billing.prepare('bob', 'prepare-empty'), /insufficient_credit/);
+  await assert.rejects(billing.get('bob', first.session.id), /session_not_found/);
+  await assert.rejects(billing.get('alice', '-'.repeat(36)), /session_not_found/);
+  await assertLedger(pool);
+});
+
+test('expired startup releases all credit, while a lost active session charges only its lease', async t => {
+  const { pool, billing, advance } = await billingFixture(t);
+  const waiting = await billing.prepare('alice', 'prepare-failure');
+  advance(20_000);
+  await billing.reconcileExpired();
+  const failed = await billing.get('alice', waiting.session.id);
+  assert.equal(failed.session.charged_seconds, 0);
+  assert.deepEqual(failed.wallet, { available_seconds: 60, reserved_seconds: 0 });
+  const running = await billing.prepare('alice', 'prepare-running');
+  await billing.act('alice', running.session.id, 'activate', 'activate-running');
+  advance(3_600_000);
+  await billing.reconcileExpired();
+  await billing.reconcileExpired();
+  const expired = await billing.get('alice', running.session.id);
+  assert.equal(expired.session.state, 'expired');
+  assert.equal(expired.session.charged_seconds, 15);
+  assert.deepEqual(expired.wallet, { available_seconds: 45, reserved_seconds: 0 });
+  await assertLedger(pool);
+});
+
+test('last fractional second survives pause and terminates exactly at an exhausted balance', async t => {
+  const { pool, billing, advance } = await billingFixture(t, 1);
+  const prepared = await billing.prepare('alice', 'prepare-last');
+  await billing.act('alice', prepared.session.id, 'activate', 'activate-last');
+  advance(250);
+  await billing.act('alice', prepared.session.id, 'pause', 'pause-last');
+  advance(10_000);
+  await billing.act('alice', prepared.session.id, 'resume', 'resume-last');
+  advance(800);
+  const exhausted = await billing.get('alice', prepared.session.id);
+  assert.equal(exhausted.session.active_ms, 1000);
+  assert.equal(exhausted.session.charged_seconds, 1);
+  assert.equal(exhausted.session.state, 'exhausted');
+  assert.deepEqual(exhausted.wallet, { available_seconds: 0, reserved_seconds: 0 });
+  const retry = await billing.act('alice', prepared.session.id, 'resume', 'resume-terminal');
+  assert.equal(retry.session.state, 'exhausted');
+  await assert.rejects(billing.prepare('alice', 'prepare-no-credit'), /insufficient_credit/);
+  await assertLedger(pool);
+});
+
+test('idempotency conflicts and historical heartbeat replies cannot renew an expired lease', async t => {
+  const { pool, billing, advance } = await billingFixture(t);
+  const prepared = await billing.prepare('alice', 'prepare-retry');
+  assert.deepEqual(await billing.prepare('alice', 'prepare-retry'), prepared);
+  await assert.rejects(billing.act('alice', prepared.session.id, 'activate', 'prepare-retry'), /idempotency_conflict/);
+  await billing.act('alice', prepared.session.id, 'activate', 'activate-retry');
+  advance(1000);
+  const response = await billing.act('alice', prepared.session.id, 'heartbeat', 'heartbeat-retry');
+  advance(100_000);
+  assert.deepEqual(await billing.act('alice', prepared.session.id, 'heartbeat', 'heartbeat-retry'), response);
+  const truth = await billing.get('alice', prepared.session.id);
+  assert.equal(truth.session.state, 'expired');
+  assert.equal(truth.session.charged_seconds, 16);
+  await assertLedger(pool);
+});
+
+test('ledger is append-only and an operation failure rolls back its balance projection', async t => {
+  const { pool, billing } = await billingFixture(t);
+  await assert.rejects(pool.query('UPDATE assistant.credit_ledger SET available_delta=1'));
+  await assert.rejects(pool.query('DELETE FROM assistant.credit_ledger'));
+  await assert.rejects(pool.query('TRUNCATE assistant.credit_ledger'));
+  await assert.rejects(pool.query("UPDATE assistant.wallets SET available_seconds=9999 WHERE user_id='alice'"));
+  await pool.query(`CREATE FUNCTION assistant.reject_operation() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN RAISE EXCEPTION 'operation fixture failure'; END $$;
+    CREATE TRIGGER reject_operation BEFORE INSERT ON assistant.billing_operations
+    FOR EACH ROW EXECUTE FUNCTION assistant.reject_operation()`);
+  await assert.rejects(billing.grantIncludedSeconds('alice', 'rollback-invoice', 600));
+  assert.equal((await new PostgresAccounts(pool).getWallet('alice'))?.available_seconds, 60);
+  assert.equal((await pool.query("SELECT 1 FROM assistant.credit_ledger WHERE reference='included/rollback-invoice'")).rowCount, 0);
+  await assertLedger(pool);
+});
+
+test('reconciliation works for disabled accounts and transaction checks reject revoked sessions', async t => {
+  const { pool, billing, advance } = await billingFixture(t);
+  const prepared = await billing.prepare('alice', 'prepare-disabled');
+  await billing.act('alice', prepared.session.id, 'activate', 'activate-disabled');
+  await pool.query("UPDATE assistant.accounts SET status='disabled' WHERE user_id='alice'");
+  advance(20_000);
+  await assert.rejects(billing.get('alice', prepared.session.id), /account_disabled/);
+  await billing.reconcileExpired();
+  assert.equal((await new PostgresAccounts(pool).getWallet('alice'))?.reserved_seconds, 0);
+  await pool.query("UPDATE assistant.accounts SET status='active' WHERE user_id='alice'");
+  await new PostgresAccounts(pool).revokeSession('alice', sessionId);
+  await assert.rejects(billing.prepare('alice', 'prepare-revoked', sessionId), /session_revoked/);
+  await assertLedger(pool);
+});
+
+test('HTTP session API rejects credit/clock injection and scopes session operations to the signed-in user', async t => {
+  const { pool, billing, advance } = await billingFixture(t);
+  const server = createLocalServer({ ...createFakeDependencies(), accounts: new PostgresAccounts(pool), billing, mode: 'local-ledger' });
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise<void>(resolve => { server.close(() => resolve()); server.closeAllConnections(); }));
+  const address = server.address();
+  assert(address && typeof address !== 'string');
+  const request = (path: string, key?: string, token = 'local-alice', body?: string) => fetch(`http://127.0.0.1:${address.port}${path}`, {
+    method: key === undefined ? 'GET' : 'POST',
+    headers: { authorization: `Bearer ${token}`, ...(key === undefined ? {} : { 'idempotency-key': key }) }, body,
+  });
+  assert.equal((await request('/v1/sessions', '')).status, 400);
+  assert.equal((await request('/v1/sessions', 'prepare-injected', 'local-alice', '{"seconds":99999,"now":0}')).status, 400);
+  assert.equal((await request('/v1/grants', 'grant-injected')).status, 404);
+  assert.equal((await request('/dev/answers', 'answer-bypass')).status, 404);
+  const response = await request('/v1/sessions', 'prepare-http');
+  assert.equal(response.status, 200);
+  const { session } = await response.json();
+  assert.equal((await request(`/v1/sessions/${session.id}`, undefined, 'local-bob')).status, 404);
+  assert.equal((await request(`/v1/sessions/${session.id}/activate`, 'activate-http')).status, 200);
+  advance(1800);
+  const stopped = await request(`/v1/sessions/${session.id}/stop`, 'stop-http');
+  assert.equal(stopped.status, 200);
+  assert.equal((await stopped.json()).session.charged_seconds, 2);
+  await assertLedger(pool);
 });

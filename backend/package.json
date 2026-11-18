@@ -14,6 +14,8 @@
     "db:up": "docker compose up -d --wait database",
     "db:down": "docker compose down",
     "db:migrate": "node scripts/db-migrate.ts",
+    "db:seed": "node scripts/db-seed.ts",
+    "session:smoke": "node scripts/session-smoke.ts",
     "test:db": "node --test test/database.integration.ts"
   },
   "devDependencies": {
