@@ -1,5 +1,30 @@
 # Launch work progress
 
+## 2026-11-20 — Shared authorization for simulated AI purposes
+
+Added local-ledger backend routes for classify, draft, prewarm, summary and screen
+text. Each uses the existing metered streaming machinery and shared request store;
+all purposes compete for one running slot and the same user/session budgets.
+Migration 007 adds constrained purpose metadata. Answer fingerprints are preserved
+for retries created before the migration. Inputs/outputs are not saved in metadata.
+
+Fake adapters are canned, do not echo inputs, access keys or call external APIs.
+Classification is always simulated uncertain, prewarm reports provider_ready=false,
+and summaries/drafts/screen results identify simulation. Only text is supported;
+no images or audio are accepted. Summaries require an active session. Existing
+native legacy features are not yet wired to the new backend routes.
+
+Verification: TypeScript and 54 backend tests passed (23 offline + 31 isolated
+PostgreSQL). Tests cover all purposes, ownership/token/version/field rejection,
+metadata, cross-purpose duplicate/concurrent/budget rejection and pause/resume
+cancellation. Native typed-answer HTTP smoke confirms additive SSE compatibility.
+Applied migration 007 to the local development DB. Test sessions were closed and
+local services stopped after checks. No Claude call, real payment or deployment.
+
+Next: native adapters for the remaining purposes and local audio-relay fixtures.
+Real provider/auth/payment setup, website and signed release remain launch gates.
+[Contracts and current limitations](AI_ACTIONS.md).
+
 ## 2026-11-20 — Account-specific local profiles and saved answers
 
 Added isolated local account files to the separate preview. Users can explicitly

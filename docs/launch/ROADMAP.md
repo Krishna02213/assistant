@@ -144,3 +144,10 @@ import and opt-in history of completed answers. Logout clears memory; opted-in
 files survive. Profile text is not sent to the simulated provider. This supersedes
 earlier descriptions of memory-only history/no local files. Legacy personal files
 remain separate. [Current scope and limits](ACCOUNT_FILES.md).
+
+## 2026-11-20 guarded AI-action update
+
+Backend simulation routes now cover classification, drafts, prewarming, active-session
+summaries and screen text, sharing the answer/session gates and budgets. Native
+action routing, images/audio and real provider access remain pending.
+[Exact contract and limits](AI_ACTIONS.md).

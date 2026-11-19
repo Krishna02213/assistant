@@ -158,3 +158,12 @@ test('managed mode refuses incomplete configuration instead of starting a fake s
   assert.match(result.stderr, /Set SUPABASE_URL/);
   assert(!result.stdout.includes('Local fake'));
 });
+
+test('AI action routes stay absent without explicit metered action wiring', async t => {
+  const request = await fixture(t);
+  for (const purpose of ['classify', 'draft', 'prewarm', 'summary', 'screen']) {
+    const response = await request(`/v1/sessions/11111111-1111-4111-8111-111111111111/actions/${purpose}`,
+      'local-alice', { method: 'POST', body: JSON.stringify({ input: 'text' }) });
+    assert.equal(response.status, 404);
+  }
+});

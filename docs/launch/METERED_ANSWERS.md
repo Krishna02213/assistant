@@ -57,3 +57,10 @@ explicit Claude authorization before live testing. The floating metered workspac
 screenshots and summaries still need guarded adapters.
 Real login, payments, production roles, retention/deletion, website and signing
 remain separate launch gates. Confirm failure/refund behavior before real charging.
+
+## 2026-11-20 guarded AI-action update
+
+Backend simulation routes now cover classification, drafts, prewarming, active-session
+summaries and screen text, sharing the answer/session gates and budgets. Native
+action routing, images/audio and real provider access remain pending.
+[Exact contract and limits](AI_ACTIONS.md).

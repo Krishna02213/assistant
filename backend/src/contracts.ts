@@ -1,5 +1,6 @@
 import type { PostgresBilling } from './billing.ts';
 import type { PostgresAnswerRequests } from './answer-requests.ts';
+import type { ActionProvider } from './ai-actions.ts';
 
 export type Account = {
   id: string;
@@ -47,5 +48,6 @@ export type Dependencies = {
   auth?: AuthRepository;
   billing?: PostgresBilling;
   answerRequests?: PostgresAnswerRequests;
+  actions?: ActionProvider;
   mode?: 'local-fake' | 'local-supabase' | 'local-ledger';
 };

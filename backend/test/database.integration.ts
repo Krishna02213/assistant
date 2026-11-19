@@ -15,9 +15,11 @@ import { FakeAnswerProvider } from '../src/fakes.ts';
 import { PostgresAnswerRequests } from '../src/answer-requests.ts';
 import type { AnswerProvider } from '../src/contracts.ts';
 import { setTimeout } from 'node:timers/promises';
+import { FakeActionProvider, actionPurposes } from '../src/ai-actions.ts';
+import type { ActionProvider } from '../src/ai-actions.ts';
 
 const migrationNames = ['001_accounts_wallets.sql','002_auth_sessions.sql','003_credit_sessions.sql',
-  '004_wallet_projection_guard.sql','005_session_command_version.sql','006_answer_requests.sql'];
+  '004_wallet_projection_guard.sql','005_session_command_version.sql','006_answer_requests.sql','007_ai_action_purposes.sql'];
 
 // Each test gets its own generated DB. Never truncate the development database.
 async function database(t: TestContext) {
@@ -100,10 +102,12 @@ test('edited migrations fail and a later failed migration rolls back all its cha
   await writeFile(join(directory, '005_session_command_version.sql'), fifth);
   const sixth = await readFile(new URL('../migrations/006_answer_requests.sql', import.meta.url), 'utf8');
   await writeFile(join(directory, '006_answer_requests.sql'), sixth);
+  const seventh = await readFile(new URL('../migrations/007_ai_action_purposes.sql', import.meta.url), 'utf8');
+  await writeFile(join(directory, '007_ai_action_purposes.sql'), seventh);
   await writeFile(join(directory, '001_accounts_wallets.sql'), first + '\n-- edited');
   await assert.rejects(migrate(pool, directory), /history differs/);
   await writeFile(join(directory, '001_accounts_wallets.sql'), first);
-  await writeFile(join(directory, '007_failure.sql'),
+  await writeFile(join(directory, '008_failure.sql'),
     'CREATE TABLE assistant.must_rollback(id integer); SELECT * FROM assistant.no_such_table;');
   await assert.rejects(migrate(pool, directory));
   assert.equal((await pool.query("SELECT to_regclass('assistant.must_rollback') AS table_name")).rows[0].table_name, null);
@@ -442,14 +446,14 @@ test('ordered session commands reject delayed resume/heartbeat and same-version 
   await assertLedger(pool);
 });
 
-async function answerFixture(t: TestContext, answerProvider: AnswerProvider = new FakeAnswerProvider()) {
+async function answerFixture(t: TestContext, answerProvider: AnswerProvider = new FakeAnswerProvider(), actionProvider: ActionProvider = new FakeActionProvider()) {
   const setup = await billingFixture(t, 600);
   const { pool, billing } = setup;
   const requests = new PostgresAnswerRequests(pool, billing);
   const prepared = await billing.prepare('alice', 'prepare-answers');
   const active = await billing.act('alice', prepared.session.id, 'activate', 'activate-answers');
   const server = createLocalServer({ ...createFakeDependencies(), accounts: new PostgresAccounts(pool), billing,
-    answerRequests: requests, answers: answerProvider, mode: 'local-ledger' });
+    answerRequests: requests, answers: answerProvider, actions: actionProvider, mode: 'local-ledger' });
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
   t.after(() => new Promise<void>(resolve => { server.close(() => resolve()); server.closeAllConnections(); }));
   const address = server.address();
@@ -459,7 +463,7 @@ async function answerFixture(t: TestContext, answerProvider: AnswerProvider = ne
       method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json',
         'idempotency-key': key, 'x-session-version': String(version) }, body: JSON.stringify({ question }), signal,
     });
-  return { ...setup, requests, active, ask };
+  return { ...setup, requests, active, ask, base: `http://127.0.0.1:${address.port}` };
 }
 
 test('metered answers require ownership/current active version and generate only once per key', async t => {
@@ -596,4 +600,79 @@ test('a long-lived session has a total answer budget even when its per-minute ra
     current = await billing.act('alice', active.session.id, 'heartbeat', `long-session-heartbeat-${i}`);
   }
   await assert.rejects(requests.claim('alice', active.session.id, 'long-session-over-limit', 'question', current.session.command_version), /answer_budget_exhausted/);
+});
+
+function actionRequest(fixture: { base: string; active: { session: { id: string; command_version: number } } },
+  purpose: string, key: string, overrides: RequestInit = {}) {
+  return fetch(`${fixture.base}/v1/sessions/${fixture.active.session.id}/actions/${purpose}`, {
+    method: 'POST', ...overrides,
+    headers: { authorization: 'Bearer local-alice', 'content-type': 'application/json',
+      'idempotency-key': key, 'x-session-version': String(fixture.active.session.command_version), ...overrides.headers },
+    body: overrides.body ?? JSON.stringify({ input: 'private action fixture' }),
+  });
+}
+
+test('all AI action purposes are simulated, metered and stored as metadata only', async t => {
+  const fixture = await answerFixture(t);
+  for (const purpose of actionPurposes) {
+    const response = await actionRequest(fixture, purpose, `action-${purpose}`);
+    assert.equal(response.status, 200);
+    const stream = await response.text();
+    assert.match(stream, /event: completed/);
+    assert(stream.includes(`"purpose":"${purpose}"`));
+    assert(!stream.includes('private action fixture'));
+    assert.equal((await actionRequest(fixture, purpose, `action-${purpose}`)).status, 409);
+  }
+  const rows = (await fixture.pool.query('SELECT * FROM assistant.answer_requests ORDER BY created_at,id')).rows;
+  assert.deepEqual(new Set(rows.map(row => row.purpose)), new Set(actionPurposes));
+  assert(rows.every(row => row.state === 'completed'));
+  assert(!JSON.stringify(rows).includes('private action fixture'));
+  await assert.rejects(fixture.pool.query("UPDATE assistant.answer_requests SET purpose='unrestricted'"));
+});
+
+test('AI actions reject wrong owners, expired tokens, stale versions and unrecognized fields before invoking adapters', async t => {
+  let calls = 0;
+  const fixture = await answerFixture(t, undefined, { async *stream() { calls++; yield 'fixture'; } });
+  for (const purpose of actionPurposes) {
+    assert.equal((await actionRequest(fixture, purpose, `owner-${purpose}`, { headers: { authorization: 'Bearer local-bob' } })).status, 404);
+    assert.equal((await actionRequest(fixture, purpose, `token-${purpose}`, { headers: { authorization: 'Bearer local-expired' } })).status, 401);
+    assert.equal((await actionRequest(fixture, purpose, `stale-${purpose}`, { headers: { 'x-session-version': '0' } })).status, 409);
+    assert.equal((await actionRequest(fixture, purpose, `field-${purpose}`, { body: JSON.stringify({ input: 'text', api_key: 'not-accepted' }) })).status, 400);
+    assert.equal((await actionRequest(fixture, purpose, `image-${purpose}`, { body: JSON.stringify({ input: 'text', image: 'not-supported' }) })).status, 400);
+  }
+  assert.equal((await actionRequest(fixture, 'unknown', 'unknown-purpose')).status, 404);
+  await fixture.billing.act('alice', fixture.active.session.id, 'pause', 'pause-all-purposes');
+  for (const purpose of actionPurposes) assert.equal((await actionRequest(fixture, purpose, `paused-${purpose}`)).status, 409);
+  assert.equal(calls, 0);
+});
+
+test('different AI purposes share deduplication, concurrent request slots and admission budgets', async t => {
+  const fixture = await answerFixture(t);
+  const { requests, active } = fixture;
+  const id = await requests.claim('alice', active.session.id, 'mixed-running', 'private action fixture', active.session.command_version);
+  assert.equal((await actionRequest(fixture, 'prewarm', 'mixed-concurrent')).status, 409);
+  await requests.finish(id, 'completed');
+  assert.equal((await actionRequest(fixture, 'classify', 'mixed-running')).status, 409);
+  for (let index = 1; index < 20; index++) {
+    const next = await requests.claim('alice', active.session.id, `mixed-budget-${index}`, 'text', active.session.command_version,
+      undefined, actionPurposes[index % actionPurposes.length]);
+    await requests.finish(next, 'completed');
+  }
+  for (const purpose of actionPurposes) assert.equal((await actionRequest(fixture, purpose, `mixed-limit-${purpose}`)).status, 429);
+});
+
+test('pausing a simulated AI action cancels its provider and blocks late chunks after rapid resume', async t => {
+  let aborted = false;
+  const fixture = await answerFixture(t, undefined, { async *stream(_purpose, _input, signal) {
+    yield 'before-pause';
+    try { await setTimeout(2000, undefined, { signal }); } catch { aborted = signal.aborted; }
+    yield 'must-not-appear';
+  } });
+  const response = await actionRequest(fixture, 'summary', 'summary-interrupt');
+  const paused = await fixture.billing.act('alice', fixture.active.session.id, 'pause', 'pause-summary');
+  await fixture.billing.act('alice', fixture.active.session.id, 'resume', 'resume-summary', undefined, paused.session.command_version);
+  const body = await response.text();
+  assert.match(body, /event: failed/); assert(!body.includes('must-not-appear'));
+  assert(aborted);
+  assert.equal((await fixture.pool.query("SELECT state FROM assistant.answer_requests WHERE operation_key='summary-interrupt'")).rows[0].state, 'cancelled');
 });

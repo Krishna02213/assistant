@@ -152,3 +152,12 @@ command version, request deduplication, concurrency/rate/session/output limits a
 lease-aware cancellation. It uses only a delayed canned provider. Local-supabase
 paid providers remain disabled. Migration 006 stores metadata, not question/answer
 bodies. See [setup and limits](../docs/launch/METERED_ANSWERS.md).
+
+## Shared AI-action simulation
+
+Migration 007 and local-ledger wiring add metered SSE routes at
+`/v1/sessions/{id}/actions/{classify|draft|prewarm|summary|screen}` using JSON
+`{"input":"text"}` and the same token, idempotency and session-version headers as
+answers. All purposes share request slots and budgets. Fake outputs only; screen
+is text-only and summaries require active time. No provider SDK/key/API call is
+used. [Contract and limitations](../docs/launch/AI_ACTIONS.md).

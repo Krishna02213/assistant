@@ -6,6 +6,8 @@ import { AccountDisabledError, AuthUnavailableError, SessionRevokedError } from 
 import { BillingError } from './billing.ts';
 import type { SessionAction } from './billing.ts';
 import { streamMeteredAnswer } from './answer-stream.ts';
+import { actionAdapter } from './ai-actions.ts';
+import type { ActionPurpose } from './ai-actions.ts';
 
 class ApiError extends Error {
   status: number;
@@ -17,7 +19,7 @@ class ApiError extends Error {
   }
 }
 
-async function readQuestion(req: IncomingMessage): Promise<string> {
+async function readQuestion(req: IncomingMessage, field = 'question'): Promise<string> {
   if (req.headers['content-type']?.split(';')[0].trim().toLowerCase() !== 'application/json') {
     throw new ApiError(415, 'unsupported_media_type');
   }
@@ -33,11 +35,12 @@ async function readQuestion(req: IncomingMessage): Promise<string> {
   catch { throw new ApiError(400, 'invalid_json'); }
   if (!body || typeof body !== 'object' || Array.isArray(body)) throw new ApiError(400, 'invalid_question');
   const fields = body as Record<string, unknown>;
-  if (Object.keys(fields).some(key => key !== 'question')) throw new ApiError(400, 'unknown_field');
-  if (typeof fields.question !== 'string' || !fields.question.trim() || fields.question.length > 4000) {
+  if (Object.keys(fields).some(key => key !== field)) throw new ApiError(400, 'unknown_field');
+  const input = fields[field];
+  if (typeof input !== 'string' || !input.trim() || input.length > 4000) {
     throw new ApiError(400, 'invalid_question');
   }
-  return fields.question.trim();
+  return input.trim();
 }
 
 function json(res: ServerResponse, status: number, body: unknown) {
@@ -74,7 +77,9 @@ export function createLocalServer(deps: Dependencies) {
       } else if (!deps.billing) { routes.set('/dev/answers', 'POST'); }
       const sessionMatch = /^\/v1\/sessions\/([0-9a-f-]{36})(?:\/(activate|heartbeat|pause|resume|stop))?$/.exec(req.url ?? '');
       const answerMatch = /^\/v1\/sessions\/([0-9a-f-]{36})\/answers$/.exec(req.url ?? '');
+      const actionMatch = /^\/v1\/sessions\/([0-9a-f-]{36})\/actions\/(classify|draft|prewarm|summary|screen)$/.exec(req.url ?? '');
       if (answerMatch && deps.answerRequests && deps.billing) routes.set(req.url!, 'POST');
+      if (actionMatch && deps.actions && deps.answerRequests && deps.billing) routes.set(req.url!, 'POST');
       if (deps.billing) {
         routes.set('/v1/sessions', 'POST');
         routes.set('/v1/sessions/current', 'GET');
@@ -115,15 +120,18 @@ export function createLocalServer(deps: Dependencies) {
         await deps.auth.revokeSession(identity.userId, identity.sessionId);
         await deps.billing?.stopCurrent(identity.userId);
         json(res, 200, { signed_out: true, scope: 'backend_session' });
-      } else if (answerMatch && deps.answerRequests && deps.billing) {
-        const question = await readQuestion(req);
+      } else if ((answerMatch || actionMatch) && deps.answerRequests && deps.billing) {
+        const purpose = actionMatch?.[2] as ActionPurpose | undefined;
+        const targetSession = (answerMatch ?? actionMatch)![1];
+        const question = await readQuestion(req, purpose ? 'input' : 'question');
         const key = req.headers['idempotency-key'];
         const version = req.headers['x-session-version'];
         if (version === undefined) throw new ApiError(428, 'session_version_required');
         if (typeof version !== 'string' || !/^\d{1,10}$/.test(version) || Number(version) > 2_147_483_647) throw new ApiError(400, 'invalid_session_version');
-        const claimed = await deps.answerRequests.claim(account.id, answerMatch[1], typeof key === 'string' ? key : '', question, Number(version), identity.sessionId);
-        await streamMeteredAnswer({ store: deps.answerRequests, provider: deps.answers, userId: account.id,
-          sessionId: answerMatch[1], requestId: claimed, authSessionId: identity.sessionId,
+        const claimed = await deps.answerRequests.claim(account.id, targetSession, typeof key === 'string' ? key : '', question, Number(version), identity.sessionId, purpose);
+        await streamMeteredAnswer({ store: deps.answerRequests,
+          provider: purpose ? actionAdapter(deps.actions!, purpose) : deps.answers, purpose, userId: account.id,
+          sessionId: targetSession, requestId: claimed, authSessionId: identity.sessionId,
           tokenExpiresAt: identity.expiresAt, now: deps.now, question, response: res, clientSignal: abort.signal });
       } else if (deps.billing && req.url?.startsWith('/v1/sessions')) {
         if (req.method === 'POST' && (req.headers['transfer-encoding'] || Number(req.headers['content-length'] ?? 0) > 0)) {

@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto';
 import type { Pool } from 'pg';
 import { BillingError, PostgresBilling } from './billing.ts';
+import { actionPurposes } from './ai-actions.ts';
+import type { AIPurpose } from './ai-actions.ts';
 
 export const answerLimits = { durationMs: 8000, outputBytes: 32_768, chunks: 256, perSession: 30, perUserMinute: 20, checkIntervalMs: 100 };
 
@@ -9,9 +11,12 @@ export class PostgresAnswerRequests {
   private billing: PostgresBilling;
   constructor(pool: Pool, billing: PostgresBilling) { this.pool = pool; this.billing = billing; }
 
-  async claim(userId: string, sessionId: string, key: string, question: string, version: number, authSessionId?: string): Promise<string> {
+  async claim(userId: string, sessionId: string, key: string, question: string, version: number, authSessionId?: string, purpose: AIPurpose = 'answer'): Promise<string> {
+    if (purpose !== 'answer' && !actionPurposes.some(value => value === purpose)) throw new BillingError(400, 'invalid_ai_purpose');
     if (!/^[A-Za-z0-9._:-]{8,128}$/.test(key)) throw new BillingError(400, 'invalid_idempotency_key');
-    const fingerprint = createHash('sha256').update(JSON.stringify({ sessionId, question })).digest('hex');
+    // Preserve fingerprints for pre-migration answer retries.
+    const payload = purpose === 'answer' ? { sessionId, question } : { sessionId, question, purpose };
+    const fingerprint = createHash('sha256').update(JSON.stringify(payload)).digest('hex');
     return this.billing.withActiveSession(userId, sessionId, async (client, now) => {
       const old = await client.query('SELECT fingerprint,state FROM assistant.answer_requests WHERE user_id=$1 AND operation_key=$2', [userId, key]);
       if (old.rowCount) {
@@ -27,8 +32,8 @@ export class PostgresAnswerRequests {
       if (count.rows[0].count >= answerLimits.perSession) throw new BillingError(429, 'answer_budget_exhausted');
       const recent = await client.query('SELECT count(*)::integer AS count FROM assistant.answer_requests WHERE user_id=$1 AND created_ms>$2', [userId, now - 60_000]);
       if (recent.rows[0].count >= answerLimits.perUserMinute) throw new BillingError(429, 'answer_rate_limited');
-      const created = await client.query(`INSERT INTO assistant.answer_requests(user_id,session_id,operation_key,fingerprint,state,expires_ms,created_ms)
-        VALUES ($1,$2,$3,$4,'running',$5,$6) RETURNING id`, [userId, sessionId, key, fingerprint, now + answerLimits.durationMs, now]);
+      const created = await client.query(`INSERT INTO assistant.answer_requests(user_id,session_id,operation_key,fingerprint,state,expires_ms,created_ms,purpose)
+        VALUES ($1,$2,$3,$4,'running',$5,$6,$7) RETURNING id`, [userId, sessionId, key, fingerprint, now + answerLimits.durationMs, now, purpose]);
       return created.rows[0].id;
     }, authSessionId, version);
   }
