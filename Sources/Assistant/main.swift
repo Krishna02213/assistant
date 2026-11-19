@@ -14,7 +14,8 @@ if arguments.contains("--account-selftest") || arguments.contains("--account-smo
             let account = await AccountPreviewTests.run()
             let meter = await MeterPreviewTests.run()
             let answer = await AnswerPreviewTests.run()
-            code = max(account, max(meter, answer))
+            let files = await AccountFileTests.run()
+            code = max(files, max(account, max(meter, answer)))
         }
         exit(code)
     }
@@ -30,7 +31,7 @@ if arguments.contains("--account-preview") || Bundle.main.object(forInfoDictiona
     MainActor.assumeIsolated {
         do {
             let service = try PreviewBackendClient(endpoint: ProcessInfo.processInfo.environment["ASSISTANT_PREVIEW_BACKEND_URL"] ?? "http://127.0.0.1:8787")
-            let delegate = AccountPreviewDelegate(model: AccountPreviewModel(service: service))
+            let delegate = AccountPreviewDelegate(model: AccountPreviewModel(service: service, files: .localPreview()))
             let app = NSApplication.shared
             app.delegate = delegate
             withExtendedLifetime(delegate) { app.run() }

@@ -28,6 +28,7 @@ struct AccountPreviewView: View {
                         .font(.headline)
                     Text(snapshot.account.email).textSelection(.enabled)
                     Divider()
+                    PreviewAccountDataView(data: model.accountData)
                     PreviewMeterPanel(meter: model.meter, account: snapshot)
                     if snapshot.meteringAvailable {
                         Button("Open assistant workspace", action: openWorkspace)

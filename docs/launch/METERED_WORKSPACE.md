@@ -38,3 +38,11 @@ Verification: --account-selftest covers bounded history, previous/next, clearing
 late responses, suspension during pending heartbeat and failed suspension recovery.
 --answer-smoke checks real local HTTP streaming and workspace suspension cancellation.
 Both are free local fixtures, distinct from paid legacy provider test commands.
+
+## 2026-11-20 account file update
+
+The preview now saves resume/job text per sample account, with explicit chosen-text
+import and opt-in history of completed answers. Logout clears memory; opted-in
+files survive. Profile text is not sent to the simulated provider. This supersedes
+earlier descriptions of memory-only history/no local files. Legacy personal files
+remain separate. [Current scope and limits](ACCOUNT_FILES.md).

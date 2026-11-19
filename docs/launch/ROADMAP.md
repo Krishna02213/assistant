@@ -136,3 +136,11 @@ Additional 2026-11-18 completion: a floating assistant workspace now shares the
 preview's metered typed-answer flow, bounded memory history and lifecycle cleanup.
 This is partial Mac integration; legacy audio/OCR/AI features and per-account
 persistent files still need adapters. [Exact scope](METERED_WORKSPACE.md).
+
+## 2026-11-20 account file update
+
+The preview now saves resume/job text per sample account, with explicit chosen-text
+import and opt-in history of completed answers. Logout clears memory; opted-in
+files survive. Profile text is not sent to the simulated provider. This supersedes
+earlier descriptions of memory-only history/no local files. Legacy personal files
+remain separate. [Current scope and limits](ACCOUNT_FILES.md).

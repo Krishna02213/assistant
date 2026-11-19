@@ -71,12 +71,15 @@ enum AnswerPreviewTests {
         }
         let service = TestAnswerService()
         let model = PreviewAnswerModel(service: service)
+        var completedRecords: [PreviewAnswerModel.Record] = []
+        model.onCompleted = { completedRecords.append($0) }
         model.question = "Test question"
         await model.ask(context: nil)
         check(service.calls == 0 && model.message != nil, "no generation without active session")
         let context = (PreviewPersona.alice, MeterPreviewTests.fixture(.active).session)
         await model.ask(context: context)
         check(model.text == "new reply" && model.message == nil && !model.isStreaming, "complete answer renders")
+        check(completedRecords.count == 1 && completedRecords[0].question == "Test question", "only completed response emits persistence callback")
         model.question = "Second question"
         await model.ask(context: context)
         model.previous()
@@ -93,8 +96,10 @@ enum AnswerPreviewTests {
         check(model.answerCount == 0 && model.displayedCard == nil && model.history.isEmpty, "clear removes complete history")
         model.question = "Truncated question"
         service.truncated = true
+        let completedBefore = completedRecords.count
         await model.ask(context: context)
         check(model.message != nil && !model.isStreaming, "missing terminal is not success")
+        check(completedRecords.count == completedBefore, "incomplete response is not persisted")
 
         let delayed = TestAnswerService(); delayed.gated = true
         let switched = PreviewAnswerModel(service: delayed)

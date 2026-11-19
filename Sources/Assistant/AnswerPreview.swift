@@ -114,11 +114,11 @@ protocol PreviewAnswerService {
 
 @MainActor
 final class PreviewAnswerModel: ObservableObject {
-    struct Record {
+    struct Record: Codable {
         let question: String
         let text: String
     }
-    // Memory only, capped at 20 answers including the current response.
+    // Visible history is capped at 20 answers. Persistence uses explicit completion callbacks.
     @Published private(set) var history: [Record] = []
     @Published private(set) var selectedAnswer = 0
     @Published var question = ""
@@ -129,6 +129,8 @@ final class PreviewAnswerModel: ObservableObject {
     private let service: (any PreviewAnswerService)?
     private var task: Task<Void, Error>?
     private var generation = 0
+    var onCompleted: ((Record) -> Void)?
+    var onClear: (() -> Void)?
 
     init(service: (any PreviewAnswerService)?) { self.service = service }
 
@@ -143,6 +145,14 @@ final class PreviewAnswerModel: ObservableObject {
     }
     func previous() { selectedAnswer = max(0, selectedAnswer - 1) }
     func next() { selectedAnswer = min(max(0, answerCount - 1), selectedAnswer + 1) }
+
+    func restore(_ records: [Record]) {
+        clear(notify: false)
+        let bounded = Array(records.suffix(20))
+        guard let latest = bounded.last else { return }
+        history = Array(bounded.dropLast()); submittedQuestion = latest.question; text = latest.text
+        selectedAnswer = history.count
+    }
 
     func ask(context: (PreviewPersona, PreviewMeterSession)?) async {
         guard !isStreaming else { return }
@@ -183,7 +193,10 @@ final class PreviewAnswerModel: ObservableObject {
         }
         task = work
         defer { if generation == current { isStreaming = false; task = nil } }
-        do { try await work.value }
+        do {
+            try await work.value
+            if generation == current { onCompleted?(Record(question: input, text: text)) }
+        }
         catch {
             guard generation == current else { return }
             message = (error as? PreviewAnswerError)?.localizedDescription ?? PreviewAnswerError.unavailable.localizedDescription
@@ -196,9 +209,10 @@ final class PreviewAnswerModel: ObservableObject {
         message = "Response stopped."
     }
 
-    func clear() {
+    func clear(notify: Bool = true) {
         generation += 1; task?.cancel(); task = nil; isStreaming = false
         question = ""; submittedQuestion = ""; text = ""; message = nil
         history = []; selectedAnswer = 0
+        if notify { onClear?() }
     }
 }

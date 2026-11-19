@@ -111,3 +111,11 @@ window shares the account timer and guarded simulated stream. It adds typed Retu
 submission, previous/next answers (20 in memory), text size and Clear history.
 Hide or close pauses; closing the account window quits and settles. Signout clears
 all question/answer memory. [Behavior and remaining work](METERED_WORKSPACE.md).
+
+## 2026-11-20 account file update
+
+The preview now saves resume/job text per sample account, with explicit chosen-text
+import and opt-in history of completed answers. Logout clears memory; opted-in
+files survive. Profile text is not sent to the simulated provider. This supersedes
+earlier descriptions of memory-only history/no local files. Legacy personal files
+remain separate. [Current scope and limits](ACCOUNT_FILES.md).

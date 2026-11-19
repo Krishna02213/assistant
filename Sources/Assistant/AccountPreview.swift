@@ -174,16 +174,21 @@ final class AccountPreviewModel: ObservableObject {
     @Published private(set) var message: String?
     let meter: PreviewMeterModel
     let answers: PreviewAnswerModel
+    let accountData: PreviewAccountDataModel
     private let service: any PreviewAccountService
     private var persona: PreviewPersona?
     private var generation = 0
     private var request: Task<PreviewAccountSnapshot, Error>?
 
-    init(service: any PreviewAccountService) {
+    init(service: any PreviewAccountService, files: PreviewAccountFiles? = nil) {
         self.service = service
         meter = PreviewMeterModel(service: service as? any PreviewMeterService)
         let responseModel = PreviewAnswerModel(service: service as? any PreviewAnswerService)
         answers = responseModel
+        let data = PreviewAccountDataModel(files: files)
+        accountData = data
+        responseModel.onCompleted = { [weak data] in data?.completed($0) }
+        responseModel.onClear = { [weak data] in data?.clearHistory() }
         meter.onInactive = { [weak responseModel] in responseModel?.cancel() }
     }
 
@@ -195,7 +200,8 @@ final class AccountPreviewModel: ObservableObject {
         persona = nil
         message = nil
         isBusy = true
-        answers.clear()
+        answers.clear(notify: false)
+        accountData.detach()
         _ = await meter.detach()
         guard generation == current else { return }
         let operation = Task { try await service.load(selected) }
@@ -208,6 +214,7 @@ final class AccountPreviewModel: ObservableObject {
             guard generation == current else { return }
             snapshot = value
             persona = selected
+            answers.restore(accountData.attach(value.account.id))
             await meter.attach(selected, enabled: value.meteringAvailable)
         } catch {
             guard generation == current else { return }
@@ -233,7 +240,8 @@ final class AccountPreviewModel: ObservableObject {
     }
 
     func logout() async {
-        answers.clear()
+        answers.clear(notify: false)
+        accountData.detach()
         generation += 1
         request?.cancel()
         request = nil
@@ -246,6 +254,6 @@ final class AccountPreviewModel: ObservableObject {
         if generation == current && !confirmed {
             message = "Signed out locally. Session stop was not confirmed. Recover it on your next sign-in."
         }
-        // Fixture tokens are constants; no credential or personal file is persisted.
+        // Fixture tokens are constants. Opted-in files remain scoped on disk; memory is cleared.
     }
 }

@@ -1,5 +1,39 @@
 # Launch work progress
 
+## 2026-11-20 — Account-specific local profiles and saved answers
+
+Added isolated local account files to the separate preview. Users can explicitly
+save resume/job text or import a chosen UTF-8 .txt/.md file into an editor before
+saving. Original files are never migrated automatically or changed. Profile text
+is not sent to the simulated provider. Each text field has a 100 KB UTF-8 limit.
+
+History saving defaults off per account. When enabled, only future successfully
+completed answers are appended, bounded to 20. Signout/switch cancels work and
+clears all profile/question/answer memory; opted-in files remain for next sign-in.
+Turning saving off erases persisted answers; workspace Clear history removes saved
+and visible answers. Profile drafts require Save profile and are discarded on logout.
+
+Storage uses a separate AssistantAccountPreview/accounts folder, hashed account-ID
+filenames, version/owner/size validation, atomic writes and 0700/0600 permissions.
+Unreadable or mismatched files fail closed without overwriting. Symlink files and
+arbitrary parent symlinks are rejected (the fixed macOS /var and /tmp system aliases
+are allowed). These local fixture accounts are not real identity enforcement or
+protection against another process running as the same macOS user.
+
+Verification: build passed, 82 account/meter/answer/file checks plus all 138 legacy
+offline checks passed (220 total). File checks cover Alice/Bob isolation, bounded
+opt-in history, re-login restoration, clear/disable, limits, owner mismatch,
+corruption, permissions, chosen-file import and symlink rejection. Callback checks
+reject persistence of incomplete output. A fixture-path failure exposed macOS's
+Foundation /var alias normalization; the narrow system-alias handling fixes it.
+Visible QA confirmed editors, default-off setting, Save and restored profile after
+logout/re-login. Disposable UI files and local server were cleaned up afterward.
+Installed personal app remains unchanged. No Claude call, payment or deployment.
+
+Next: guarded adapters for the remaining AI purposes and audio; real auth/provider
+setup, subscription payments, website and signed release remain launch gates.
+[Storage behavior and limits](ACCOUNT_FILES.md).
+
 ## 2026-11-18 — Floating metered workspace completed
 
 Added a floating, resizable assistant workspace to the separate account preview.
