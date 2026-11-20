@@ -1,5 +1,34 @@
 # Launch work progress
 
+## 2026-11-20 — Dual-channel backend audio relay fixtures
+
+Added guarded PCM chunk routes for me/them and active-owner sequence recovery.
+FakeAudioProvider returns canned normalized transcript JSON without decoding audio,
+capturing devices, accessing keys or calling a transcription provider. Independent
+channel slots permit simultaneous inputs; source pacing, per-user minute and
+per-session limits bound admission. Idempotency and persisted sequences prevent
+replay. Audio shares the active session clock, not double time for two channels.
+
+Migration 008 stores audio request metadata only. Session pause/stop/expiry cancel
+running audio rows atomically; checks and cancellation bound stale/late results.
+Deadline/output caps, provider error sanitization, disconnect and expired-slot
+recovery are implemented. Provider work remains outside database locks. This is
+bounded per-chunk HTTP transport; native capture/live STT/audio-mode readiness are
+not yet connected.
+
+Verification: strict TypeScript and all 66 backend tests passed (25 offline + 41
+isolated PostgreSQL), including dual-channel concurrency, auth/format/body gates,
+sequence/replay/pacing, rapid pause/resume, deadlines, errors, disconnect, budgets
+and recovery. Running-server generated-silence smoke passed both channels, pause
+cutoff and settlement (one local sample second). Existing native all-six-action
+HTTP smoke also passed. Applied migration 008 locally; test sessions were closed
+and local services stopped after checks. No Claude, paid transcription, device
+capture, real payment or deployment occurred.
+
+Next: native audio fixture client, bounded chunk queue/recovery and transcript UI;
+then authorized capture/provider integration. Real auth/payment/website/signing
+remain launch gates. [Audio contract and limitations](AUDIO_RELAY.md).
+
 ## 2026-11-20 — Native guarded AI-action integration
 
 Connected all six simulated purposes to the separate Mac account panel and

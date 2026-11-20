@@ -1,6 +1,7 @@
 import type { PostgresBilling } from './billing.ts';
 import type { PostgresAnswerRequests } from './answer-requests.ts';
 import type { ActionProvider } from './ai-actions.ts';
+import type { AudioProvider, PostgresAudioRelay } from './audio-relay.ts';
 
 export type Account = {
   id: string;
@@ -49,5 +50,7 @@ export type Dependencies = {
   billing?: PostgresBilling;
   answerRequests?: PostgresAnswerRequests;
   actions?: ActionProvider;
+  audioRelay?: PostgresAudioRelay;
+  audioProvider?: AudioProvider;
   mode?: 'local-fake' | 'local-supabase' | 'local-ledger';
 };

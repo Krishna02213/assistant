@@ -8,6 +8,8 @@ import type { SessionAction } from './billing.ts';
 import { streamMeteredAnswer } from './answer-stream.ts';
 import { actionAdapter } from './ai-actions.ts';
 import type { ActionPurpose } from './ai-actions.ts';
+import { readAudioChunk, relayAudio } from './audio-relay.ts';
+import type { AudioChannel } from './audio-relay.ts';
 
 class ApiError extends Error {
   status: number;
@@ -78,8 +80,12 @@ export function createLocalServer(deps: Dependencies) {
       const sessionMatch = /^\/v1\/sessions\/([0-9a-f-]{36})(?:\/(activate|heartbeat|pause|resume|stop))?$/.exec(req.url ?? '');
       const answerMatch = /^\/v1\/sessions\/([0-9a-f-]{36})\/answers$/.exec(req.url ?? '');
       const actionMatch = /^\/v1\/sessions\/([0-9a-f-]{36})\/actions\/(classify|draft|prewarm|summary|screen)$/.exec(req.url ?? '');
+      const audioMatch = /^\/v1\/sessions\/([0-9a-f-]{36})\/audio\/(me|them)$/.exec(req.url ?? '');
+      const audioStatusMatch = /^\/v1\/sessions\/([0-9a-f-]{36})\/audio$/.exec(req.url ?? '');
       if (answerMatch && deps.answerRequests && deps.billing) routes.set(req.url!, 'POST');
       if (actionMatch && deps.actions && deps.answerRequests && deps.billing) routes.set(req.url!, 'POST');
+      if (audioMatch && deps.audioRelay && deps.audioProvider && deps.billing) routes.set(req.url!, 'POST');
+      if (audioStatusMatch && deps.audioRelay && deps.audioProvider && deps.billing) routes.set(req.url!, 'GET');
       if (deps.billing) {
         routes.set('/v1/sessions', 'POST');
         routes.set('/v1/sessions/current', 'GET');
@@ -120,6 +126,20 @@ export function createLocalServer(deps: Dependencies) {
         await deps.auth.revokeSession(identity.userId, identity.sessionId);
         await deps.billing?.stopCurrent(identity.userId);
         json(res, 200, { signed_out: true, scope: 'backend_session' });
+      } else if (audioStatusMatch && deps.audioRelay && deps.billing) {
+        json(res,200,await deps.audioRelay.status(account.id,audioStatusMatch[1],identity.sessionId));
+      } else if (audioMatch && deps.audioRelay && deps.audioProvider && deps.billing) {
+        const {pcm,sequence} = await readAudioChunk(req);
+        const key = req.headers['idempotency-key'];
+        const version = req.headers['x-session-version'];
+        if (version === undefined) throw new ApiError(428, 'session_version_required');
+        if (typeof version !== 'string' || !/^\d{1,10}$/.test(version) || Number(version) > 2_147_483_647) throw new ApiError(400,'invalid_session_version');
+        const channel = audioMatch[2] as AudioChannel;
+        const claimed = await deps.audioRelay.claim(account.id,audioMatch[1],channel,sequence,
+          typeof key === 'string' ? key : '',pcm,Number(version),identity.sessionId);
+        json(res,200,await relayAudio({store:deps.audioRelay,provider:deps.audioProvider,userId:account.id,
+          sessionId:audioMatch[1],requestId:claimed,channel,sequence,pcm,authSessionId:identity.sessionId,
+          tokenExpiresAt:identity.expiresAt,now:deps.now,clientSignal:abort.signal}));
       } else if ((answerMatch || actionMatch) && deps.answerRequests && deps.billing) {
         const purpose = actionMatch?.[2] as ActionPurpose | undefined;
         const targetSession = (answerMatch ?? actionMatch)![1];

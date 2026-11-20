@@ -91,6 +91,8 @@ export class PostgresBilling {
     if (value.state !== 'active') {
       await context.client.query(`UPDATE assistant.answer_requests SET state='cancelled',failure_code='session_inactive'
         WHERE session_id=$1 AND state='running'`, [value.id]);
+      await context.client.query(`UPDATE assistant.audio_requests SET state='cancelled',failure_code='session_inactive'
+        WHERE session_id=$1 AND state='running'`, [value.id]);
     }
   }
 

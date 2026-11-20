@@ -6,6 +6,7 @@ import type { Dependencies } from './contracts.ts';
 import { PostgresBilling } from './billing.ts';
 import { PostgresAnswerRequests } from './answer-requests.ts';
 import { FakeActionProvider } from './ai-actions.ts';
+import { FakeAudioProvider, PostgresAudioRelay } from './audio-relay.ts';
 
 // Fail closed: these fixtures have no production identity or billing enforcement.
 const mode = process.env.ASSISTANT_BACKEND_MODE;
@@ -31,7 +32,8 @@ if (mode === 'local-supabase') {
   const billing = new PostgresBilling(pool);
   dependencies = { ...createFakeDependencies(), accounts: new PostgresAccounts(pool),
     billing, answerRequests: new PostgresAnswerRequests(pool, billing), answers: new FakeAnswerProvider(120),
-    actions: new FakeActionProvider(120), mode: 'local-ledger' };
+    actions: new FakeActionProvider(120), audioRelay: new PostgresAudioRelay(pool,billing),
+    audioProvider: new FakeAudioProvider(), mode: 'local-ledger' };
 } else { dependencies = createFakeDependencies(); }
 const server = createLocalServer(dependencies);
 let reconciling = false;

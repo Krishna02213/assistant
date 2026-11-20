@@ -161,3 +161,12 @@ Migration 007 and local-ledger wiring add metered SSE routes at
 answers. All purposes share request slots and budgets. Fake outputs only; screen
 is text-only and summaries require active time. No provider SDK/key/API call is
 used. [Contract and limitations](../docs/launch/AI_ACTIONS.md).
+
+## Audio relay fixtures
+
+Apply migration 008 for metered local-ledger PCM routes at
+`POST /v1/sessions/{id}/audio/{me|them}` and active-owner sequence recovery at
+`GET /v1/sessions/{id}/audio`. Explicit PCM format, per-channel sequence, operation
+key and session version are required. `PORT=8787 npm run audio:smoke` generates
+silence in memory and checks both channels without capture or provider calls.
+[Contract, caps and remaining integration](../docs/launch/AUDIO_RELAY.md).

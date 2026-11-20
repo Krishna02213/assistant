@@ -159,3 +159,10 @@ all six purposes. This supersedes earlier notes that the action routes have no
 native consumer. Automatic detection/capture/audio and live AI remain pending.
 Optional local history includes completed Answer/Draft/Summary/Screen text outputs
 with purpose; utility results are not persisted. [Details](NATIVE_AI_ACTIONS.md).
+
+## 2026-11-20 audio-fixture milestone
+
+Backend dual-channel PCM relay and recovery are implemented with fake transcripts,
+shared session billing, ordered chunks, pacing/usage limits and lifecycle cutoff.
+Native audio transport/capture and real transcription remain pending.
+[Exact scope](AUDIO_RELAY.md).

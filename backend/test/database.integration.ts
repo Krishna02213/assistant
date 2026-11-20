@@ -17,9 +17,11 @@ import type { AnswerProvider } from '../src/contracts.ts';
 import { setTimeout } from 'node:timers/promises';
 import { FakeActionProvider, actionPurposes } from '../src/ai-actions.ts';
 import type { ActionProvider } from '../src/ai-actions.ts';
+import { FakeAudioProvider, PostgresAudioRelay } from '../src/audio-relay.ts';
+import type { AudioProvider } from '../src/audio-relay.ts';
 
 const migrationNames = ['001_accounts_wallets.sql','002_auth_sessions.sql','003_credit_sessions.sql',
-  '004_wallet_projection_guard.sql','005_session_command_version.sql','006_answer_requests.sql','007_ai_action_purposes.sql'];
+  '004_wallet_projection_guard.sql','005_session_command_version.sql','006_answer_requests.sql','007_ai_action_purposes.sql','008_audio_requests.sql'];
 
 // Each test gets its own generated DB. Never truncate the development database.
 async function database(t: TestContext) {
@@ -104,10 +106,12 @@ test('edited migrations fail and a later failed migration rolls back all its cha
   await writeFile(join(directory, '006_answer_requests.sql'), sixth);
   const seventh = await readFile(new URL('../migrations/007_ai_action_purposes.sql', import.meta.url), 'utf8');
   await writeFile(join(directory, '007_ai_action_purposes.sql'), seventh);
+  const eighth = await readFile(new URL('../migrations/008_audio_requests.sql', import.meta.url), 'utf8');
+  await writeFile(join(directory, '008_audio_requests.sql'), eighth);
   await writeFile(join(directory, '001_accounts_wallets.sql'), first + '\n-- edited');
   await assert.rejects(migrate(pool, directory), /history differs/);
   await writeFile(join(directory, '001_accounts_wallets.sql'), first);
-  await writeFile(join(directory, '008_failure.sql'),
+  await writeFile(join(directory, '009_failure.sql'),
     'CREATE TABLE assistant.must_rollback(id integer); SELECT * FROM assistant.no_such_table;');
   await assert.rejects(migrate(pool, directory));
   assert.equal((await pool.query("SELECT to_regclass('assistant.must_rollback') AS table_name")).rows[0].table_name, null);
@@ -675,4 +679,165 @@ test('pausing a simulated AI action cancels its provider and blocks late chunks 
   assert.match(body, /event: failed/); assert(!body.includes('must-not-appear'));
   assert(aborted);
   assert.equal((await fixture.pool.query("SELECT state FROM assistant.answer_requests WHERE operation_key='summary-interrupt'")).rows[0].state, 'cancelled');
+});
+
+async function audioFixture(t: TestContext, provider: AudioProvider = new FakeAudioProvider()) {
+  const setup = await billingFixture(t,600);
+  const store = new PostgresAudioRelay(setup.pool,setup.billing);
+  const prepared = await setup.billing.prepare('alice','audio-prepare');
+  const active = await setup.billing.act('alice',prepared.session.id,'activate','audio-activate');
+  const server = createLocalServer({...createFakeDependencies(),accounts:new PostgresAccounts(setup.pool),
+    billing:setup.billing,audioRelay:store,audioProvider:provider,mode:'local-ledger'});
+  await new Promise<void>(resolve => server.listen(0,'127.0.0.1',resolve));
+  t.after(() => new Promise<void>(resolve => {server.close(() => resolve());server.closeAllConnections();}));
+  const address = server.address(); assert(address && typeof address !== 'string');
+  const request = (channel: string, sequence: number, key: string, options: RequestInit = {}) =>
+    fetch(`http://127.0.0.1:${address.port}/v1/sessions/${active.session.id}/audio/${channel}`,{
+      method:'POST',...options,headers:{authorization:'Bearer local-alice','content-type':'application/octet-stream',
+        'x-audio-format':'pcm_s16le_16000_mono','x-audio-sequence':String(sequence),
+        'idempotency-key':key,'x-session-version':String(active.session.command_version),...options.headers},
+      body:options.body ?? Buffer.alloc(320),
+    });
+  return {...setup,store,active,request};
+}
+
+test('dual-channel audio produces normalized fixtures without storing PCM/transcripts or double-charging time', async t => {
+  const f = await audioFixture(t);
+  const responses = await Promise.all([f.request('me',0,'audio-first-me'),f.request('them',0,'audio-first-them')]);
+  for (const [index,response] of responses.entries()) {
+    assert.equal(response.status,200);
+    const result = await response.json();
+    assert.equal(result.channel,index === 0 ? 'me':'them'); assert.equal(result.sequence,0);
+    assert.equal(result.final,true); assert.equal(result.simulated,true);
+    assert.match(result.text,/No speech recognition occurred/);
+    assert.equal(result.billing,'active_session_time');
+  }
+  const rows=(await f.pool.query('SELECT * FROM assistant.audio_requests')).rows;
+  assert.equal(rows.length,2);assert(rows.every(row=>row.state==='completed' && row.byte_count===320));
+  assert(!JSON.stringify(rows).includes('transcript'));
+  f.advance(1100);
+  const current=await f.billing.current('alice');assert.equal(current?.session.charged_seconds,1);
+  await assertLedger(f.pool);
+});
+
+test('audio rejects invalid format, oversized/odd/empty frames and wrong identity/version before adapter use',async t=>{
+  let calls=0;
+  const f=await audioFixture(t,{async transcribe(){calls++;return 'fixture';}});
+  assert.equal((await f.request('me',0,'audio-wrong-owner',{headers:{authorization:'Bearer local-bob'}})).status,404);
+  assert.equal((await f.request('me',0,'audio-expired-auth',{headers:{authorization:'Bearer local-expired'}})).status,401);
+  assert.equal((await f.request('me',0,'audio-stale-version',{headers:{'x-session-version':'0'}})).status,409);
+  assert.equal((await f.request('me',0,'audio-wrong-format',{headers:{'x-audio-format':'mp3'}})).status,415);
+  for(const bytes of [0,3,32_002]) assert.equal((await f.request('me',0,`audio-bad-${bytes}`,{body:Buffer.alloc(bytes)})).status,bytes>32000?413:400);
+  assert.equal((await f.request('other',0,'audio-other-channel')).status,404);
+  assert.equal((await f.request('me',-1,'audio-bad-sequence')).status,400);
+  assert.equal(calls,0);
+});
+
+test('audio sequence and idempotency reject replay; source duration cannot outrun active time',async t=>{
+  const f=await audioFixture(t);
+  assert.equal((await f.request('me',0,'audio-sequence-zero',{body:Buffer.alloc(32000)})).status,200);
+  assert.equal((await f.request('me',0,'audio-sequence-zero',{body:Buffer.alloc(32000)})).status,409);
+  assert.equal((await f.request('me',0,'audio-sequence-zero',{body:Buffer.alloc(32000,1)})).status,409);
+  assert.equal((await f.request('me',0,'audio-replayed-sequence')).status,409);
+  assert.equal((await f.request('me',2,'audio-sequence-gap')).status,409);
+  assert.equal((await f.request('me',1,'audio-too-fast',{body:Buffer.alloc(32000)})).status,429);
+  f.advance(1000);
+  assert.equal((await f.request('me',1,'audio-paced-next',{body:Buffer.alloc(32000)})).status,200);
+  assert.equal((await f.request('them',0,'audio-other-source',{body:Buffer.alloc(32000)})).status,200);
+});
+
+test('both pending audio channels cancel across rapid pause/resume and same-channel overlap is rejected',async t=>{
+  let started=0,aborted=0;
+  let ready!:()=>void;const both=new Promise<void>(resolve=>{ready=resolve;});
+  const f=await audioFixture(t,{async transcribe(_pcm,_channel,signal){
+    if(++started===2)ready();
+    try{await setTimeout(5000,undefined,{signal});}catch{if(signal.aborted)aborted++;}
+    return 'must-not-be-delivered';
+  }});
+  const pending=[f.request('me',0,'audio-pending-me'),f.request('them',0,'audio-pending-them')];
+  await both;
+  assert.equal((await f.request('me',1,'audio-overlap-me')).status,409);
+  const paused=await f.billing.act('alice',f.active.session.id,'pause','audio-pause');
+  await f.billing.act('alice',f.active.session.id,'resume','audio-resume',undefined,paused.session.command_version);
+  for(const response of await Promise.all(pending)){
+    assert.equal(response.status,409);const text=await response.text();assert(!text.includes('must-not-be-delivered'));
+  }
+  assert.equal(aborted,2);
+  assert.equal((await f.pool.query("SELECT count(*)::integer AS count FROM assistant.audio_requests WHERE state='cancelled'")).rows[0].count,2);
+});
+
+test('audio provider failures and transcript limits return sanitized errors and release slots',async t=>{
+  let calls=0;
+  const f=await audioFixture(t,{async transcribe(){if(++calls===1)throw new Error('private-provider-secret');return 'x'.repeat(2001);}});
+  const failed=await f.request('me',0,'audio-provider-fail');assert.equal(failed.status,503);
+  assert(!(await failed.text()).includes('private-provider-secret'));
+  assert.equal((await f.request('me',1,'audio-output-limit')).status,413);
+  assert.equal((await f.pool.query("SELECT count(*)::integer AS count FROM assistant.audio_requests WHERE state='running'")).rows[0].count,0);
+});
+
+test('audio deadline and lease expiry abort stalled adapters without late output',async t=>{
+  let ready!:()=>void,aborted=false;
+  const started=new Promise<void>(resolve=>{ready=resolve;});
+  const f=await audioFixture(t,{async transcribe(_pcm,_channel,signal){
+    ready();try{await setTimeout(5000,undefined,{signal});}catch{aborted=signal.aborted;}return 'late-private-audio';
+  }});
+  const pending=f.request('me',0,'audio-timeout');await started;f.advance(2001);
+  const response=await pending;assert.equal(response.status,408);assert(aborted);
+  assert(!(await response.text()).includes('late-private-audio'));
+  f.advance(15001);
+  assert.equal((await f.request('them',0,'audio-after-expiry')).status,409);
+});
+
+test('audio disconnect aborts upstream work and terminates running metadata',async t=>{
+  let ready!:()=>void,aborted=false;const started=new Promise<void>(resolve=>{ready=resolve;});
+  const f=await audioFixture(t,{async transcribe(_pcm,_channel,signal){
+    ready();try{await setTimeout(5000,undefined,{signal});}catch{aborted=signal.aborted;}return 'late';
+  }});
+  const controller=new AbortController();
+  const pending=f.request('me',0,'audio-disconnect',{signal:controller.signal});
+  await started;controller.abort();await assert.rejects(pending);
+  for(let i=0;i<30;i++){
+    const row=(await f.pool.query("SELECT state FROM assistant.audio_requests WHERE operation_key='audio-disconnect'")).rows[0];
+    if(row.state==='cancelled')break;
+    await setTimeout(10);
+  }
+  assert(aborted);
+  assert.equal((await f.pool.query("SELECT state FROM assistant.audio_requests WHERE operation_key='audio-disconnect'")).rows[0].state,'cancelled');
+});
+
+test('audio minute budget is shared by channels and cannot reset by opening another session',async t=>{
+  const f=await audioFixture(t);
+  for(let i=0;i<120;i++){
+    const id=await f.store.claim('alice',f.active.session.id,i%2?'me':'them',Math.floor(i/2),`audio-budget-${i}`,Buffer.alloc(2),f.active.session.command_version);
+    await f.store.finish(id,'completed');
+  }
+  await assert.rejects(f.store.claim('alice',f.active.session.id,'me',60,'audio-over-budget',Buffer.alloc(2),f.active.session.command_version),/audio_budget_exhausted/);
+  await f.billing.act('alice',f.active.session.id,'stop','audio-stop-budget');
+  const p=await f.billing.prepare('alice','audio-restart');
+  const active=await f.billing.act('alice',p.session.id,'activate','audio-restart-active');
+  await assert.rejects(f.store.claim('alice',active.session.id,'me',0,'audio-reset-bypass',Buffer.alloc(2),active.session.command_version),/audio_budget_exhausted/);
+});
+
+test('audio session budget persists when rolling-minute usage is below its limit',async t=>{
+  const f=await audioFixture(t);let active=f.active;
+  for(let i=0;i<240;i++){
+    const id=await f.store.claim('alice',active.session.id,'me',i,`audio-session-${i}`,Buffer.alloc(2),active.session.command_version);
+    await f.store.finish(id,'completed');
+    if(i%10===9){f.advance(6000);active=await f.billing.act('alice',active.session.id,'heartbeat',`audio-heartbeat-${i}`,undefined,active.session.command_version);}
+  }
+  await assert.rejects(f.store.claim('alice',active.session.id,'me',240,'audio-session-limit',Buffer.alloc(2),active.session.command_version),/audio_budget_exhausted/);
+});
+
+test('audio recovery scopes next sequences to the owner and expires lost-server slots without replay',async t=>{
+  const f=await audioFixture(t);
+  const id=await f.store.claim('alice',f.active.session.id,'me',0,'audio-lost-server',Buffer.alloc(320),f.active.session.command_version);
+  const reopened=new PostgresAudioRelay(f.pool,f.billing);
+  assert.equal((await reopened.status('alice',f.active.session.id)).channels[0].running,true);
+  await assert.rejects(reopened.status('bob',f.active.session.id),/session_not_found/);
+  f.advance(2001);
+  const recovered=await reopened.status('alice',f.active.session.id);
+  assert.deepEqual(recovered.channels,[{channel:'me',next_sequence:1,running:false},{channel:'them',next_sequence:0,running:false}]);
+  assert.equal(await reopened.finish(id,'completed'),false);
+  await assert.rejects(reopened.claim('alice',f.active.session.id,'me',0,'audio-lost-server',Buffer.alloc(320),f.active.session.command_version),/audio_already_processed/);
+  assert.equal((await f.request('me',1,'audio-after-recovery')).status,200);
 });

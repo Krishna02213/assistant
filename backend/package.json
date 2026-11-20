@@ -16,7 +16,8 @@
     "db:migrate": "node scripts/db-migrate.ts",
     "db:seed": "node scripts/db-seed.ts",
     "session:smoke": "node scripts/session-smoke.ts",
-    "test:db": "node --test test/database.integration.ts"
+    "test:db": "node --test test/database.integration.ts",
+    "audio:smoke": "node scripts/audio-smoke.ts"
   },
   "devDependencies": {
     "@types/node": "^25.9.9",
