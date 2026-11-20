@@ -28,6 +28,11 @@ enum PreviewAnswerEvent: Equatable {
 // Handles SSE line boundaries/comments/multiline data and enforces terminal events.
 // The byte framer below preserves empty event separators across network chunks.
 struct PreviewAnswerParser {
+    private let expectedPurpose: PreviewAIPurpose
+    init(expectedPurpose: PreviewAIPurpose = .answer) { self.expectedPurpose = expectedPurpose }
+    private func validPurpose(_ value: String?) -> Bool {
+        value == expectedPurpose.rawValue || (value == nil && expectedPurpose == .answer)
+    }
     private var name = ""
     private var lines: [String] = []
     private var frameBytes = 0
@@ -55,9 +60,9 @@ struct PreviewAnswerParser {
         let data = Data(lines.joined(separator: "\n").utf8)
         switch name {
         case "started":
-            struct Payload: Decodable { let request_id: String; let simulated: Bool }
+            struct Payload: Decodable { let request_id: String; let simulated: Bool; let purpose: String? }
             let payload: Payload = try decode(data)
-            guard !started, payload.simulated, UUID(uuidString: payload.request_id) != nil else { throw PreviewAnswerError.invalidResponse }
+            guard !started, payload.simulated, validPurpose(payload.purpose), UUID(uuidString: payload.request_id) != nil else { throw PreviewAnswerError.invalidResponse }
             started = true
             return .started(payload.request_id)
         case "delta":
@@ -68,9 +73,9 @@ struct PreviewAnswerParser {
             guard outputBytes <= 32_768, chunks <= 256 else { throw PreviewAnswerError.invalidResponse }
             return .delta(payload.text)
         case "completed":
-            struct Payload: Decodable { let simulated: Bool; let billing: String }
+            struct Payload: Decodable { let simulated: Bool; let billing: String; let purpose: String? }
             let payload: Payload = try decode(data)
-            guard started, payload.simulated, payload.billing == "active_session_time" else { throw PreviewAnswerError.invalidResponse }
+            guard started, payload.simulated, validPurpose(payload.purpose), payload.billing == "active_session_time" else { throw PreviewAnswerError.invalidResponse }
             terminal = true
             return .completed
         case "failed":
@@ -90,7 +95,8 @@ struct PreviewAnswerParser {
 
 struct PreviewAnswerByteParser {
     private var line = Data()
-    private var events = PreviewAnswerParser()
+    private var events: PreviewAnswerParser
+    init(expectedPurpose: PreviewAIPurpose = .answer) { events = PreviewAnswerParser(expectedPurpose: expectedPurpose) }
     var terminal: Bool { events.terminal }
 
     mutating func consume(_ byte: UInt8) throws -> PreviewAnswerEvent? {
@@ -110,6 +116,16 @@ struct PreviewAnswerByteParser {
 protocol PreviewAnswerService {
     func streamAnswer(_ persona: PreviewPersona, session: PreviewMeterSession, question: String,
                       key: String) -> AsyncThrowingStream<PreviewAnswerEvent, Error>
+    func streamAction(_ persona: PreviewPersona, session: PreviewMeterSession, input: String,
+                      key: String, purpose: PreviewAIPurpose) -> AsyncThrowingStream<PreviewAnswerEvent, Error>
+}
+
+extension PreviewAnswerService {
+    func streamAction(_ persona: PreviewPersona, session: PreviewMeterSession, input: String,
+                      key: String, purpose: PreviewAIPurpose) -> AsyncThrowingStream<PreviewAnswerEvent, Error> {
+        if purpose == .answer { return streamAnswer(persona, session: session, question: input, key: key) }
+        return AsyncThrowingStream { $0.finish(throwing: PreviewAnswerError.unavailable) }
+    }
 }
 
 @MainActor
@@ -117,11 +133,14 @@ final class PreviewAnswerModel: ObservableObject {
     struct Record: Codable {
         let question: String
         let text: String
+        var purpose: PreviewAIPurpose? = nil // Missing in existing saved files means answer.
     }
     // Visible history is capped at 20 answers. Persistence uses explicit completion callbacks.
     @Published private(set) var history: [Record] = []
     @Published private(set) var selectedAnswer = 0
     @Published var question = ""
+    @Published var purpose: PreviewAIPurpose = .answer
+    @Published private(set) var submittedPurpose: PreviewAIPurpose = .answer
     @Published private(set) var submittedQuestion = ""
     @Published private(set) var text = ""
     @Published private(set) var isStreaming = false
@@ -138,42 +157,57 @@ final class PreviewAnswerModel: ObservableObject {
     var displayedCard: AnswerCard? {
         if history.indices.contains(selectedAnswer) {
             let record = history[selectedAnswer]
-            return AnswerCard(question: record.question, text: record.text, isStreaming: false)
+            let kind = record.purpose ?? .answer
+            return AnswerCard(question: kind == .answer ? record.question : "\(kind.title) · \(record.question)",
+                              text: kind.display(record.text, streaming: false), isStreaming: false)
         }
         guard !submittedQuestion.isEmpty else { return nil }
-        return AnswerCard(question: submittedQuestion, text: text, isStreaming: isStreaming)
+        return AnswerCard(question: submittedPurpose == .answer ? submittedQuestion : "\(submittedPurpose.title) · \(submittedQuestion)",
+                          text: submittedPurpose.display(text, streaming: isStreaming), isStreaming: isStreaming)
     }
     func previous() { selectedAnswer = max(0, selectedAnswer - 1) }
     func next() { selectedAnswer = min(max(0, answerCount - 1), selectedAnswer + 1) }
+
+    @discardableResult
+    func submit(context: @escaping @MainActor () -> (PreviewPersona, PreviewMeterSession)?) -> Task<Void, Never> {
+        let current = generation
+        let selected = purpose
+        return Task {
+            guard current == generation else { return }
+            await ask(context: context(), purpose: selected)
+        }
+    }
 
     func restore(_ records: [Record]) {
         clear(notify: false)
         let bounded = Array(records.suffix(20))
         guard let latest = bounded.last else { return }
         history = Array(bounded.dropLast()); submittedQuestion = latest.question; text = latest.text
+        submittedPurpose = latest.purpose ?? .answer
         selectedAnswer = history.count
     }
 
-    func ask(context: (PreviewPersona, PreviewMeterSession)?) async {
+    func ask(context: (PreviewPersona, PreviewMeterSession)?, purpose: PreviewAIPurpose = .answer) async {
         guard !isStreaming else { return }
         guard let (persona, session) = context, session.state == .active, let service else {
             message = "Start or resume a test session before asking."
             return
         }
         let input = question.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !input.isEmpty, input.count <= 4000 else { message = "Enter a question of up to 4,000 characters."; return }
+        guard !input.isEmpty, input.utf16.count <= 4000 else { message = "Enter up to 4,000 UTF-16 text units."; return }
         if !submittedQuestion.isEmpty {
-            history.append(Record(question: submittedQuestion, text: text))
+            history.append(Record(question: submittedQuestion, text: text, purpose: submittedPurpose))
             if history.count > 19 { history.removeFirst(history.count - 19) }
         }
         selectedAnswer = history.count
         generation += 1
         let current = generation
         text = ""; submittedQuestion = input; message = nil; isStreaming = true
+        submittedPurpose = purpose
         let work = Task {
             var began = false
             var completed = false
-            for try await event in service.streamAnswer(persona, session: session, question: input, key: UUID().uuidString) {
+            for try await event in service.streamAction(persona, session: session, input: input, key: UUID().uuidString, purpose: purpose) {
                 guard current == self.generation else { return }
                 try Task.checkCancellation()
                 switch event {
@@ -190,12 +224,13 @@ final class PreviewAnswerModel: ObservableObject {
                 }
             }
             guard completed else { throw PreviewAnswerError.invalidResponse }
+            do { try purpose.validateOutput(self.text) } catch { throw PreviewAnswerError.invalidResponse }
         }
         task = work
         defer { if generation == current { isStreaming = false; task = nil } }
         do {
             try await work.value
-            if generation == current { onCompleted?(Record(question: input, text: text)) }
+            if generation == current && purpose.savesResponse { onCompleted?(Record(question: input, text: text, purpose: purpose)) }
         }
         catch {
             guard generation == current else { return }
@@ -213,6 +248,7 @@ final class PreviewAnswerModel: ObservableObject {
         generation += 1; task?.cancel(); task = nil; isStreaming = false
         question = ""; submittedQuestion = ""; text = ""; message = nil
         history = []; selectedAnswer = 0
+        purpose = .answer; submittedPurpose = .answer
         if notify { onClear?() }
     }
 }

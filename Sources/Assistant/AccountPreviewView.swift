@@ -151,11 +151,14 @@ private struct PreviewAnswerPanel: View {
         VStack(alignment: .leading, spacing: 10) {
             Divider()
             Text("Simulated answer").font(.headline)
+            PreviewPurposePicker(answers: answers)
             TextEditor(text: $answers.question).font(.system(size: 12))
                 .frame(height: 58).overlay(RoundedRectangle(cornerRadius: 5).stroke(.secondary.opacity(0.25)))
                 .accessibilityLabel("Test question")
             HStack {
-                Button("Ask test question") { Task { await answers.ask(context: meter.activeAnswerContext) } }
+                Button(answers.purpose == .answer ? "Ask test question" : "Run test action") {
+                    answers.submit { meter.activeAnswerContext }
+                }
                     .disabled(answers.isStreaming || meter.activeAnswerContext == nil || answers.question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 if answers.isStreaming {
                     ProgressView().controlSize(.small)
@@ -164,10 +167,9 @@ private struct PreviewAnswerPanel: View {
             }
             Text("Requires a running test session. Cancelling a response does not pause the session timer.")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            if !answers.text.isEmpty {
+            if let card = answers.displayedCard {
                 ScrollView {
-                    CardView(card: AnswerCard(question: answers.submittedQuestion, text: answers.text,
-                                              isStreaming: answers.isStreaming), fontSize: 13)
+                    CardView(card: card, fontSize: 13)
                 }.frame(minHeight: 70, maxHeight: 220)
             }
             if let message = answers.message {

@@ -151,3 +151,11 @@ Backend simulation routes now cover classification, drafts, prewarming, active-s
 summaries and screen text, sharing the answer/session gates and budgets. Native
 action routing, images/audio and real provider access remain pending.
 [Exact contract and limits](AI_ACTIONS.md).
+
+## 2026-11-20 native action update
+
+The account panel and floating workspace now expose manual simulated actions for
+all six purposes. This supersedes earlier notes that the action routes have no
+native consumer. Automatic detection/capture/audio and live AI remain pending.
+Optional local history includes completed Answer/Draft/Summary/Screen text outputs
+with purpose; utility results are not persisted. [Details](NATIVE_AI_ACTIONS.md).

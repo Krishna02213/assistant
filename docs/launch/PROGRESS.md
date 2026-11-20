@@ -1,5 +1,32 @@
 # Launch work progress
 
+## 2026-11-20 — Native guarded AI-action integration
+
+Connected all six simulated purposes to the separate Mac account panel and
+floating workspace via a shared Test action selector. Added native action routing,
+matching input fields, expected-purpose SSE validation and safe utility rendering.
+Classification stays simulated uncertain and prewarm explicitly reports no real
+provider readiness. Summary and screen text use typed input only. No automatic
+legacy actions, capture or provider keys are activated.
+
+All UI actions share the existing active meter, request slot and cancellation.
+Added queued-submission revision checks so logout blocks work not yet dispatched.
+Purpose labels survive navigation and optional completed-output persistence;
+classification/prewarm utilities remain memory only. Existing files without a
+purpose still decode as answers. Input validation now matches backend UTF-16 units.
+
+Verification: build and 106 native checks passed, plus all 138 original offline
+checks (244). Added 24 action checks for dispatch/gates, utility validation,
+purpose mismatch, saved-record compatibility, cross-purpose concurrency, queued
+and late logout work and persistence filtering. Running-server native smoke passed
+all six routes plus pause cancellation and settlement. Visible QA confirmed selector,
+labeled classification and disabled action after Pause. The UI was closed and test
+services stopped afterward. No Claude call, payment, capture or deployment.
+
+Next: local dual-channel audio-relay fixtures and lifecycle limits, followed by
+remaining automatic feature adapters. Hosted auth, live provider/payment setup,
+website and release signing remain launch gates. [Native behavior](NATIVE_AI_ACTIONS.md).
+
 ## 2026-11-20 — Shared authorization for simulated AI purposes
 
 Added local-ledger backend routes for classify, draft, prewarm, summary and screen

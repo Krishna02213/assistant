@@ -132,24 +132,29 @@ final class PreviewBackendClient: PreviewAccountService, PreviewAnswerService {
 
     func streamAnswer(_ persona: PreviewPersona, session meter: PreviewMeterSession, question: String,
                       key: String) -> AsyncThrowingStream<PreviewAnswerEvent, Error> {
+        streamAction(persona, session: meter, input: question, key: key, purpose: .answer)
+    }
+
+    func streamAction(_ persona: PreviewPersona, session meter: PreviewMeterSession, input: String,
+                      key: String, purpose: PreviewAIPurpose) -> AsyncThrowingStream<PreviewAnswerEvent, Error> {
         AsyncThrowingStream { continuation in
             let operation = Task { @MainActor in
                 do {
                     guard UUID(uuidString: meter.id) != nil, meter.user_id == persona.rawValue,
                           meter.state == .active else { throw PreviewAnswerError.inactive }
-                    var request = URLRequest(url: baseURL.appendingPathComponent("v1/sessions/\(meter.id)/answers"))
+                    var request = URLRequest(url: baseURL.appendingPathComponent(purpose.path(sessionID: meter.id)))
                     request.httpMethod = "POST"
                     request.setValue("Bearer \(persona.token)", forHTTPHeaderField: "Authorization")
                     request.setValue(key, forHTTPHeaderField: "Idempotency-Key")
                     request.setValue(String(meter.command_version), forHTTPHeaderField: "X-Session-Version")
                     request.setValue("application/json", forHTTPHeaderField: "Content-Type")
                     request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
-                    request.httpBody = try JSONSerialization.data(withJSONObject: ["question": question])
+                    request.httpBody = try JSONSerialization.data(withJSONObject: [purpose.inputField: input])
                     let (bytes, response) = try await self.session.bytes(for: request)
                     guard let http = response as? HTTPURLResponse else { throw PreviewAnswerError.invalidResponse }
                     guard http.statusCode == 200 else { throw PreviewAnswerError.rejected(http.statusCode) }
                     guard http.mimeType == "text/event-stream" else { throw PreviewAnswerError.invalidResponse }
-                    var parser = PreviewAnswerByteParser()
+                    var parser = PreviewAnswerByteParser(expectedPurpose: purpose)
                     for try await byte in bytes {
                         try Task.checkCancellation()
                         if let event = try parser.consume(byte) {

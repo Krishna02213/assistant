@@ -46,3 +46,11 @@ import and opt-in history of completed answers. Logout clears memory; opted-in
 files survive. Profile text is not sent to the simulated provider. This supersedes
 earlier descriptions of memory-only history/no local files. Legacy personal files
 remain separate. [Current scope and limits](ACCOUNT_FILES.md).
+
+## 2026-11-20 native action update
+
+The account panel and floating workspace now expose manual simulated actions for
+all six purposes. This supersedes earlier notes that the action routes have no
+native consumer. Automatic detection/capture/audio and live AI remain pending.
+Optional local history includes completed Answer/Draft/Summary/Screen text outputs
+with purpose; utility results are not persisted. [Details](NATIVE_AI_ACTIONS.md).

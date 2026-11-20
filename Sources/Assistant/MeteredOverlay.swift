@@ -51,6 +51,7 @@ struct MeteredOverlayView: View {
                     .accessibilityLabel("Next answer").disabled(answers.selectedAnswer >= answers.answerCount - 1)
             }
             Divider()
+            PreviewPurposePicker(answers: answers)
             ScrollView {
                 if let card = answers.displayedCard {
                     CardView(card: card, fontSize: fontSize).frame(maxWidth: .infinity, alignment: .leading)
@@ -63,10 +64,10 @@ struct MeteredOverlayView: View {
                 Text(message).font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
             }
             HStack {
-                TextField("Type a test question…", text: $answers.question)
+                TextField("Type test input…", text: $answers.question)
                     .accessibilityLabel("Overlay question")
                     .onSubmit(ask)
-                Button("Ask", action: ask)
+                Button(answers.purpose == .answer ? "Ask" : "Run test", action: ask)
                     .disabled(answers.isStreaming || meter.activeAnswerContext == nil || answers.question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 if answers.isStreaming { Button("Cancel", action: answers.cancel) }
             }
@@ -85,8 +86,8 @@ struct MeteredOverlayView: View {
 
     private func ask() {
         // Return and button actions use the same gate, including while renewing.
-        guard !answers.isStreaming, let context = meter.activeAnswerContext else { return }
-        Task { await answers.ask(context: context) }
+        guard !answers.isStreaming, meter.activeAnswerContext != nil else { return }
+        answers.submit { meter.activeAnswerContext }
     }
 }
 

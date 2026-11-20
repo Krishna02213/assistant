@@ -4,10 +4,11 @@ import Foundation
 let arguments = CommandLine.arguments
 
 // Preview entry points execute before any original session/key/provider setup.
-if arguments.contains("--account-selftest") || arguments.contains("--account-smoke") || arguments.contains("--meter-smoke") || arguments.contains("--answer-smoke") {
+if arguments.contains("--account-selftest") || arguments.contains("--account-smoke") || arguments.contains("--meter-smoke") || arguments.contains("--answer-smoke") || arguments.contains("--action-smoke") {
     Task { @MainActor in
         let code: Int32
-        if arguments.contains("--answer-smoke") { code = await AnswerPreviewTests.smoke() }
+        if arguments.contains("--action-smoke") { code = await ActionPreviewTests.smoke() }
+        else if arguments.contains("--answer-smoke") { code = await AnswerPreviewTests.smoke() }
         else if arguments.contains("--meter-smoke") { code = await MeterPreviewTests.smoke() }
         else if arguments.contains("--account-smoke") { code = await AccountPreviewTests.smoke() }
         else {
@@ -15,7 +16,8 @@ if arguments.contains("--account-selftest") || arguments.contains("--account-smo
             let meter = await MeterPreviewTests.run()
             let answer = await AnswerPreviewTests.run()
             let files = await AccountFileTests.run()
-            code = max(files, max(account, max(meter, answer)))
+            let actions = await ActionPreviewTests.run()
+            code = max(actions, max(files, max(account, max(meter, answer))))
         }
         exit(code)
     }

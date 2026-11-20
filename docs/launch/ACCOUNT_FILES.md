@@ -45,3 +45,11 @@ The original installed app, Keychain and legacy personal data remain unchanged.
 Run --account-selftest for temporary-directory fixtures covering isolation, opt-in,
 limits, corrupted/mismatched files, symlink rejection, clearing and re-login.
 No Claude/provider request is needed for these checks.
+
+## 2026-11-20 native action update
+
+The account panel and floating workspace now expose manual simulated actions for
+all six purposes. This supersedes earlier notes that the action routes have no
+native consumer. Automatic detection/capture/audio and live AI remain pending.
+Optional local history includes completed Answer/Draft/Summary/Screen text outputs
+with purpose; utility results are not persisted. [Details](NATIVE_AI_ACTIONS.md).
