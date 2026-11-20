@@ -52,6 +52,7 @@ struct MeteredOverlayView: View {
             }
             Divider()
             PreviewPurposePicker(answers: answers)
+            PreviewAudioPanel(audio: account.audio, meter: meter)
             ScrollView {
                 if let card = answers.displayedCard {
                     CardView(card: card, fontSize: fontSize).frame(maxWidth: .infinity, alignment: .leading)
@@ -121,6 +122,7 @@ final class MeteredOverlayController: NSObject, NSWindowDelegate {
 
     func pauseAndHide() {
         model.answers.cancel()
+        model.audio.stop()
         panel?.orderOut(nil)
         let accountID = model.snapshot?.account.id
         Task {

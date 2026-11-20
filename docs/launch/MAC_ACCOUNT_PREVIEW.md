@@ -127,3 +127,11 @@ all six purposes. This supersedes earlier notes that the action routes have no
 native consumer. Automatic detection/capture/audio and live AI remain pending.
 Optional local history includes completed Answer/Draft/Summary/Screen text outputs
 with purpose; utility results are not persisted. [Details](NATIVE_AI_ACTIONS.md).
+
+## 2026-11-20 native audio fixture update
+
+The floating Mac workspace now sends generated-silence pairs through the audio
+relay with sequence recovery, bounded pending frames, cancellation and memory-only
+transcript display. This supersedes earlier notes that no native audio transport
+consumer exists. Real capture/continuous audio and STT remain pending.
+[Native scope and checks](NATIVE_AUDIO.md).

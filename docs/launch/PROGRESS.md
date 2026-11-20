@@ -1,5 +1,32 @@
 # Launch work progress
 
+## 2026-11-20 — Native audio relay fixture client completed
+
+Connected the separate Mac workspace to relay sequence recovery and dual PCM POSTs
+through the existing ephemeral loopback client. A new Audio relay test panel sends
+100 ms generated silence per source and displays labeled normalized transcript
+fixtures. No device permissions, capture, STT provider or Claude call is involved.
+
+Added native format/sequence/response validation, a bounded per-channel FIFO utility,
+one producer/pair guard and twenty-entry memory transcript display. Every explicit
+pair recovers server counters; busy/error conditions discard pending data without
+blind retries. Failed partial pairs are not displayed. Meter inactivity/hide cancels;
+logout/switch clear state and block queued/late work. Transcripts are not persisted
+or used to trigger automatic answers. This does not implement continuous capture.
+
+Verification: build and 129 preview checks (23 new audio) passed, plus all 138
+legacy offline checks, 267 total. Native audio checks cover FIFO/frame/queue caps,
+active/busy gates, concurrent pair dispatch, recovered sequences, sanitized failure,
+output validation, history bounds and queued/late logout work. Actual Swift HTTP
+smoke passed two channels, repeat recovery, pause gate, resume and logout. Visible
+QA confirmed the disclosure, generated transcript pair, disabled send after Pause
+and expanded layout. Installed original app remains unchanged. Local sessions and
+services were cleaned up afterward; no paid call, capture or deployment.
+
+Next: explicit permissions, capture/resampling adapters and true dual-source audio
+readiness. Real provider/auth/payment setup, website and signed release remain
+launch gates. [Exact native scope](NATIVE_AUDIO.md).
+
 ## 2026-11-20 — Dual-channel backend audio relay fixtures
 
 Added guarded PCM chunk routes for me/them and active-owner sequence recovery.

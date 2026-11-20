@@ -166,3 +166,11 @@ Backend dual-channel PCM relay and recovery are implemented with fake transcript
 shared session billing, ordered chunks, pacing/usage limits and lifecycle cutoff.
 Native audio transport/capture and real transcription remain pending.
 [Exact scope](AUDIO_RELAY.md).
+
+## 2026-11-20 native audio fixture update
+
+The floating Mac workspace now sends generated-silence pairs through the audio
+relay with sequence recovery, bounded pending frames, cancellation and memory-only
+transcript display. This supersedes earlier notes that no native audio transport
+consumer exists. Real capture/continuous audio and STT remain pending.
+[Native scope and checks](NATIVE_AUDIO.md).

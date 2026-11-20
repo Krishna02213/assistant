@@ -82,3 +82,11 @@ Remaining: native chunking/backpressure/recovery and transcript UI, resampling,
 explicit permissions, dual-stream audio-mode readiness, provider normalization and
 speech/diarization behavior. Real provider checks require authorization. This local
 fixture milestone does not complete production audio or app launch readiness.
+
+## 2026-11-20 native audio fixture update
+
+The floating Mac workspace now sends generated-silence pairs through the audio
+relay with sequence recovery, bounded pending frames, cancellation and memory-only
+transcript display. This supersedes earlier notes that no native audio transport
+consumer exists. Real capture/continuous audio and STT remain pending.
+[Native scope and checks](NATIVE_AUDIO.md).

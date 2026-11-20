@@ -172,6 +172,39 @@ final class PreviewBackendClient: PreviewAccountService, PreviewAnswerService {
     }
 }
 
+extension PreviewBackendClient: PreviewAudioService {
+    func audioStatus(_ persona: PreviewPersona, session meter: PreviewMeterSession) async throws -> PreviewAudioStatus {
+        guard UUID(uuidString: meter.id) != nil, meter.user_id == persona.rawValue, meter.state == .active else { throw PreviewAudioError.inactive }
+        let value: PreviewAudioStatus = try await request("v1/sessions/\(meter.id)/audio", persona: persona)
+        return try value.validated()
+    }
+
+    func sendAudio(_ persona: PreviewPersona, session meter: PreviewMeterSession, channel: PreviewAudioChannel,
+                   sequence: Int, pcm: Data, key: String) async throws -> PreviewAudioTranscript {
+        guard UUID(uuidString: meter.id) != nil, meter.user_id == persona.rawValue, meter.state == .active else { throw PreviewAudioError.inactive }
+        guard (0...9_999_999).contains(sequence), (2...32_000).contains(pcm.count), pcm.count % 2 == 0 else { throw PreviewAudioError.invalid }
+        var request = URLRequest(url: baseURL.appendingPathComponent("v1/sessions/\(meter.id)/audio/\(channel.rawValue)"))
+        request.httpMethod = "POST"; request.httpBody = pcm
+        request.setValue("Bearer \(persona.token)", forHTTPHeaderField: "Authorization")
+        request.setValue(key, forHTTPHeaderField: "Idempotency-Key")
+        request.setValue(String(meter.command_version), forHTTPHeaderField: "X-Session-Version")
+        request.setValue("application/octet-stream", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue("pcm_s16le_16000_mono", forHTTPHeaderField: "X-Audio-Format")
+        request.setValue(String(sequence), forHTTPHeaderField: "X-Audio-Sequence")
+        do {
+            let (data, response) = try await session.data(for: request)
+            try Task.checkCancellation()
+            guard let http = response as? HTTPURLResponse, http.statusCode == 200,
+                  http.mimeType == "application/json", data.count <= 16_384 else { throw PreviewAudioError.unavailable }
+            return try JSONDecoder().decode(PreviewAudioTranscript.self, from: data).validated(channel: channel, sequence: sequence)
+        } catch {
+            if Task.isCancelled { throw CancellationError() }
+            throw (error as? PreviewAudioError) ?? PreviewAudioError.unavailable
+        }
+    }
+}
+
 @MainActor
 final class AccountPreviewModel: ObservableObject {
     @Published private(set) var snapshot: PreviewAccountSnapshot?
@@ -180,6 +213,7 @@ final class AccountPreviewModel: ObservableObject {
     let meter: PreviewMeterModel
     let answers: PreviewAnswerModel
     let accountData: PreviewAccountDataModel
+    let audio: PreviewAudioModel
     private let service: any PreviewAccountService
     private var persona: PreviewPersona?
     private var generation = 0
@@ -190,11 +224,15 @@ final class AccountPreviewModel: ObservableObject {
         meter = PreviewMeterModel(service: service as? any PreviewMeterService)
         let responseModel = PreviewAnswerModel(service: service as? any PreviewAnswerService)
         answers = responseModel
+        let audioModel = PreviewAudioModel(service: service as? any PreviewAudioService)
+        audio = audioModel
         let data = PreviewAccountDataModel(files: files)
         accountData = data
         responseModel.onCompleted = { [weak data] in data?.completed($0) }
         responseModel.onClear = { [weak data] in data?.clearHistory() }
-        meter.onInactive = { [weak responseModel] in responseModel?.cancel() }
+        meter.onInactive = { [weak responseModel, weak audioModel] in
+            responseModel?.cancel(); audioModel?.stop()
+        }
     }
 
     func signIn(_ selected: PreviewPersona) async {
@@ -206,6 +244,7 @@ final class AccountPreviewModel: ObservableObject {
         message = nil
         isBusy = true
         answers.clear(notify: false)
+        audio.stop(clear: true)
         accountData.detach()
         _ = await meter.detach()
         guard generation == current else { return }
@@ -246,6 +285,7 @@ final class AccountPreviewModel: ObservableObject {
 
     func logout() async {
         answers.clear(notify: false)
+        audio.stop(clear: true)
         accountData.detach()
         generation += 1
         request?.cancel()
