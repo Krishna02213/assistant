@@ -46,3 +46,12 @@ Next: explicit permissions and dormant capture/resampling adapters, audio-mode
 readiness for both sources, continuous queue/reconnect policy and authorized real
 provider tests. Current fixture HTTP chunk caps are provisional; commercial
 transcription limits and cost checks still need real measurement before release.
+
+## 2026-11-21 one-shot capture update
+
+The preview now includes an explicit real microphone/system-audio one-shot check
+with permissions and both-source readiness before activation. It sends bounded
+samples to the local simulated relay and auto-stops. Earlier statements that all
+native audio paths are generated-only now apply to the fixture controls, not this
+new opt-in action. Real-device behavior has not been exercised; continuous capture
+and real STT remain pending. [Scope and verification](CAPTURE_CHECK.md).

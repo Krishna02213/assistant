@@ -32,18 +32,21 @@ final class MicCapture {
     private let engine = AVAudioEngine()
     private var handler: PCMHandler?
     private var configObserver: NSObjectProtocol?
+    private var active = false
 
     static func requestPermission() async -> Bool {
         await AVCaptureDevice.requestAccess(for: .audio)
     }
 
     func start(handler: @escaping PCMHandler) throws {
+        active = true
         self.handler = handler
-        try startEngine()
+        do { try startEngine() } catch { stop(); throw error }
         // Fires when the input device changes, for example when AirPods connect.
         configObserver = NotificationCenter.default.addObserver(
             forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main
         ) { [weak self] _ in
+            guard self?.active == true else { return }
             self?.engine.stop()
             self?.engine.inputNode.removeTap(onBus: 0)
             try? self?.startEngine()
@@ -51,6 +54,8 @@ final class MicCapture {
     }
 
     func stop() {
+        active = false
+        handler = nil
         if let configObserver { NotificationCenter.default.removeObserver(configObserver) }
         configObserver = nil
         engine.inputNode.removeTap(onBus: 0)
@@ -60,9 +65,11 @@ final class MicCapture {
     private func startEngine() throws {
         let input = engine.inputNode
         let format = input.outputFormat(forBus: 0)
-        guard let converter = AVAudioConverter(from: format, to: targetFormat) else {
+        guard format.sampleRate > 0, format.channelCount > 0,
+              let converter = AVAudioConverter(from: format, to: targetFormat) else {
             throw captureError(1, "Unsupported microphone format")
         }
+        converter.downmix = true
         input.installTap(onBus: 0, bufferSize: 2048, format: format) { [weak self] buffer, _ in
             guard let self, let data = convertToTarget(buffer, with: converter) else { return }
             self.handler?(data, pcmLevel(data))

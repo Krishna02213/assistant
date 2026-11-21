@@ -62,3 +62,12 @@ relay with sequence recovery, bounded pending frames, cancellation and memory-on
 transcript display. This supersedes earlier notes that no native audio transport
 consumer exists. Real capture/continuous audio and STT remain pending.
 [Native scope and checks](NATIVE_AUDIO.md).
+
+## 2026-11-21 one-shot capture update
+
+The preview now includes an explicit real microphone/system-audio one-shot check
+with permissions and both-source readiness before activation. It sends bounded
+samples to the local simulated relay and auto-stops. Earlier statements that all
+native audio paths are generated-only now apply to the fixture controls, not this
+new opt-in action. Real-device behavior has not been exercised; continuous capture
+and real STT remain pending. [Scope and verification](CAPTURE_CHECK.md).

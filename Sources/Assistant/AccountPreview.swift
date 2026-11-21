@@ -214,6 +214,7 @@ final class AccountPreviewModel: ObservableObject {
     let answers: PreviewAnswerModel
     let accountData: PreviewAccountDataModel
     let audio: PreviewAudioModel
+    let captureCheck: CaptureCheckModel
     private let service: any PreviewAccountService
     private var persona: PreviewPersona?
     private var generation = 0
@@ -226,12 +227,14 @@ final class AccountPreviewModel: ObservableObject {
         answers = responseModel
         let audioModel = PreviewAudioModel(service: service as? any PreviewAudioService)
         audio = audioModel
+        let capture = CaptureCheckModel(meter: meter, service: service as? any PreviewAudioService)
+        captureCheck = capture
         let data = PreviewAccountDataModel(files: files)
         accountData = data
         responseModel.onCompleted = { [weak data] in data?.completed($0) }
         responseModel.onClear = { [weak data] in data?.clearHistory() }
-        meter.onInactive = { [weak responseModel, weak audioModel] in
-            responseModel?.cancel(); audioModel?.stop()
+        meter.onInactive = { [weak responseModel, weak audioModel, weak capture] in
+            responseModel?.cancel(); audioModel?.stop(); capture?.meterBecameInactive()
         }
     }
 
@@ -245,6 +248,7 @@ final class AccountPreviewModel: ObservableObject {
         isBusy = true
         answers.clear(notify: false)
         audio.stop(clear: true)
+        captureCheck.cancel(clear: true)
         accountData.detach()
         _ = await meter.detach()
         guard generation == current else { return }
@@ -286,6 +290,7 @@ final class AccountPreviewModel: ObservableObject {
     func logout() async {
         answers.clear(notify: false)
         audio.stop(clear: true)
+        captureCheck.cancel(clear: true)
         accountData.detach()
         generation += 1
         request?.cancel()

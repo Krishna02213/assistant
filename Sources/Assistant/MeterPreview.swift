@@ -172,14 +172,23 @@ final class PreviewMeterModel: ObservableObject {
         }
     }
 
-    func start() async {
+    func start(whenReady: @escaping @MainActor () async throws -> Void = {}) async {
         guard let persona, let service, !needsRecovery, snapshot?.session.state.isOpen != true else { return }
         await run { current in
             let prepared = try await service.prepareMeter(persona, key: UUID().uuidString)
             guard current == self.generation else { throw CancellationError() }
             self.snapshot = prepared
-            return try await service.commandMeter(persona, id: prepared.session.id, action: .activate,
-                                                  key: UUID().uuidString, version: prepared.session.command_version)
+            do {
+                try await whenReady()
+                guard current == self.generation else { throw CancellationError() }
+                return try await service.commandMeter(persona, id: prepared.session.id, action: .activate,
+                                                      key: UUID().uuidString, version: prepared.session.command_version)
+            } catch {
+                // Preparation/readiness is free. Safety-stop also covers an uncertain activation.
+                _ = try? await service.commandMeter(persona, id: prepared.session.id, action: .stop,
+                                                    key: UUID().uuidString, version: nil)
+                throw error
+            }
         }
     }
 

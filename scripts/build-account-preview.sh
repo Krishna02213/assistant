@@ -45,6 +45,8 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 <key>LSMinimumSystemVersion</key><string>14.2</string>
 <key>CFBundleIconFile</key><string>AppIcon</string>
 <key>AssistantAccountPreview</key><true/>
+<key>NSMicrophoneUsageDescription</key><string>Capture a one-second microphone sample for the local audio relay check when you choose Start capture check.</string>
+<key>NSAudioCaptureUsageDescription</key><string>Capture a one-second system-audio sample for the local audio relay check when you choose Start capture check.</string>
 </dict></plist>
 PLIST
 codesign --force --sign - --identifier local.assistant.accountpreview "$APP"

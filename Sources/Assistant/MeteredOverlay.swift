@@ -53,6 +53,7 @@ struct MeteredOverlayView: View {
             Divider()
             PreviewPurposePicker(answers: answers)
             PreviewAudioPanel(audio: account.audio, meter: meter)
+            CaptureCheckPanel(model: account.captureCheck, meter: meter)
             ScrollView {
                 if let card = answers.displayedCard {
                     CardView(card: card, fontSize: fontSize).frame(maxWidth: .infinity, alignment: .leading)
@@ -78,7 +79,7 @@ struct MeteredOverlayView: View {
                 Spacer()
                 Button("Clear history") { answers.clear() }
             }
-            Text("Test minutes run until paused or stopped. Hide pauses; Clear history only clears text. Audio and screen capture are not connected.")
+            Text("Test minutes run until paused or stopped. Hide pauses; Clear history only clears text. Live transcription and screen capture are not connected.")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
         .padding(18).frame(minWidth: 480, minHeight: 480)
@@ -123,6 +124,7 @@ final class MeteredOverlayController: NSObject, NSWindowDelegate {
     func pauseAndHide() {
         model.answers.cancel()
         model.audio.stop()
+        model.captureCheck.cancel()
         panel?.orderOut(nil)
         let accountID = model.snapshot?.account.id
         Task {

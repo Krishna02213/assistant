@@ -1,5 +1,35 @@
 # Launch work progress
 
+## 2026-11-21 — Explicit real-capture check and permission preparation
+
+Added a bounded, opt-in one-second microphone/system-audio capture path to the
+separate Mac workspace, connected to the local simulated relay. Permissions happen
+before credit preparation; both source samples and stream shutdown must complete
+before activation. Added a fixed 64 KB mailbox, readiness watchdog, free-failure
+cleanup, owned-session safety stop and queued/late cancellation. The preview now
+includes microphone/system-audio purpose strings. Output remains simulated.
+
+Reused existing PCM conversion and microphone capture, with an audio-only SCK
+receiver (no screen output or fallback). Fixed microphone cleanup after start
+failure, device-format validation/downmix and queued device-change restarts after
+Stop. No hardware recording occurred during development checks. Native system-
+stream stop is awaited before activation; continuous capture remains separate work.
+
+Verification: build, 152 preview checks and all 138 original offline checks passed
+(290 total). New capture cases cover generated resampling, mailbox caps, readiness,
+permission/setup/timeout failure, cleanup and cancellation during permission wait.
+Initial resampling assertions incorrectly assumed zero converter priming; sustained
+conversion checks now reflect measured streaming behavior. No converter rewrite
+or forced priming override was needed. Local HTTP mock-source smoke verified zero
+charge on failed readiness, then dual sample relay and final stop. Visible QA
+reviewed the disclosure only; no permission prompt or device was activated. Built
+plist usage keys were checked. Original installed executable hash is unchanged.
+Test sessions/services were cleaned up. No Claude/STT/payment/deployment occurred.
+
+Next: continuous capture lifecycle/backpressure and authorized device verification;
+real transcription/auth/payment, website and release signing remain launch gates.
+[Exact scope and unverified hardware behavior](CAPTURE_CHECK.md).
+
 ## 2026-11-20 — Native audio relay fixture client completed
 
 Connected the separate Mac workspace to relay sequence recovery and dual PCM POSTs

@@ -4,10 +4,11 @@ import Foundation
 let arguments = CommandLine.arguments
 
 // Preview entry points execute before any original session/key/provider setup.
-if arguments.contains("--account-selftest") || arguments.contains("--account-smoke") || arguments.contains("--meter-smoke") || arguments.contains("--answer-smoke") || arguments.contains("--action-smoke") || arguments.contains("--audio-smoke") {
+if arguments.contains("--account-selftest") || arguments.contains("--account-smoke") || arguments.contains("--meter-smoke") || arguments.contains("--answer-smoke") || arguments.contains("--action-smoke") || arguments.contains("--audio-smoke") || arguments.contains("--capture-smoke") {
     Task { @MainActor in
         let code: Int32
-        if arguments.contains("--audio-smoke") { code = await AudioPreviewTests.smoke() }
+        if arguments.contains("--capture-smoke") { code = await CaptureCheckTests.smoke() }
+        else if arguments.contains("--audio-smoke") { code = await AudioPreviewTests.smoke() }
         else if arguments.contains("--action-smoke") { code = await ActionPreviewTests.smoke() }
         else if arguments.contains("--answer-smoke") { code = await AnswerPreviewTests.smoke() }
         else if arguments.contains("--meter-smoke") { code = await MeterPreviewTests.smoke() }
@@ -19,7 +20,8 @@ if arguments.contains("--account-selftest") || arguments.contains("--account-smo
             let files = await AccountFileTests.run()
             let actions = await ActionPreviewTests.run()
             let audio = await AudioPreviewTests.run()
-            code = max(audio, max(actions, max(files, max(account, max(meter, answer)))))
+            let capture = await CaptureCheckTests.run()
+            code = max(capture, max(audio, max(actions, max(files, max(account, max(meter, answer))))))
         }
         exit(code)
     }
