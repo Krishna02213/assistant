@@ -5,12 +5,12 @@ enum PreviewAnswerError: LocalizedError, Equatable {
     case unavailable, invalidResponse, inactive, limited, rejected(Int)
     var errorDescription: String? {
         switch self {
-        case .unavailable: return "The simulated response could not finish. Check the local connection and retry explicitly."
+        case .unavailable: return "The response could not finish. Check the local connection and retry explicitly."
         case .invalidResponse: return "The local response was incomplete or invalid."
-        case .inactive: return "Response stopped because the test session is not active."
+        case .inactive: return "Response stopped because the session is not active."
         case .limited: return "The local response limit was reached."
         case .rejected(let code) where code == 409: return "The session changed or this request was already processed. Check the timer before asking again."
-        case .rejected(let code) where code == 429: return "The test answer budget was reached."
+        case .rejected(let code) where code == 429: return "The answer budget was reached."
         case .rejected: return "The local backend rejected this response request."
         }
     }
@@ -29,7 +29,10 @@ enum PreviewAnswerEvent: Equatable {
 // The byte framer below preserves empty event separators across network chunks.
 struct PreviewAnswerParser {
     private let expectedPurpose: PreviewAIPurpose
-    init(expectedPurpose: PreviewAIPurpose = .answer) { self.expectedPurpose = expectedPurpose }
+    private let expectedSimulated: Bool
+    init(expectedPurpose: PreviewAIPurpose = .answer, expectedSimulated: Bool = true) {
+        self.expectedPurpose = expectedPurpose; self.expectedSimulated = expectedSimulated
+    }
     private func validPurpose(_ value: String?) -> Bool {
         value == expectedPurpose.rawValue || (value == nil && expectedPurpose == .answer)
     }
@@ -62,7 +65,7 @@ struct PreviewAnswerParser {
         case "started":
             struct Payload: Decodable { let request_id: String; let simulated: Bool; let purpose: String? }
             let payload: Payload = try decode(data)
-            guard !started, payload.simulated, validPurpose(payload.purpose), UUID(uuidString: payload.request_id) != nil else { throw PreviewAnswerError.invalidResponse }
+            guard !started, payload.simulated == expectedSimulated, validPurpose(payload.purpose), UUID(uuidString: payload.request_id) != nil else { throw PreviewAnswerError.invalidResponse }
             started = true
             return .started(payload.request_id)
         case "delta":
@@ -75,7 +78,7 @@ struct PreviewAnswerParser {
         case "completed":
             struct Payload: Decodable { let simulated: Bool; let billing: String; let purpose: String? }
             let payload: Payload = try decode(data)
-            guard started, payload.simulated, validPurpose(payload.purpose), payload.billing == "active_session_time" else { throw PreviewAnswerError.invalidResponse }
+            guard started, payload.simulated == expectedSimulated, validPurpose(payload.purpose), payload.billing == "active_session_time" else { throw PreviewAnswerError.invalidResponse }
             terminal = true
             return .completed
         case "failed":
@@ -96,7 +99,7 @@ struct PreviewAnswerParser {
 struct PreviewAnswerByteParser {
     private var line = Data()
     private var events: PreviewAnswerParser
-    init(expectedPurpose: PreviewAIPurpose = .answer) { events = PreviewAnswerParser(expectedPurpose: expectedPurpose) }
+    init(expectedPurpose: PreviewAIPurpose = .answer, expectedSimulated: Bool = true) { events = PreviewAnswerParser(expectedPurpose: expectedPurpose, expectedSimulated: expectedSimulated) }
     var terminal: Bool { events.terminal }
 
     mutating func consume(_ byte: UInt8) throws -> PreviewAnswerEvent? {
@@ -190,7 +193,7 @@ final class PreviewAnswerModel: ObservableObject {
     func ask(context: (PreviewPersona, PreviewMeterSession)?, purpose: PreviewAIPurpose = .answer) async {
         guard !isStreaming else { return }
         guard let (persona, session) = context, session.state == .active, let service else {
-            message = "Start or resume a test session before asking."
+            message = "Start or resume a session before asking."
             return
         }
         let input = question.trimmingCharacters(in: .whitespacesAndNewlines)

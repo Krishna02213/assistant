@@ -41,7 +41,7 @@ struct PreviewMeterSnapshot: Decodable, Equatable {
     let simulated_services: Bool
 
     func validated(for persona: PreviewPersona, sessionID: String? = nil) throws -> Self {
-        guard simulated_services, session.user_id == persona.rawValue,
+        guard simulated_services == !persona.isManaged, session.user_id == persona.rawValue,
               UUID(uuidString: session.id) != nil, sessionID == nil || session.id == sessionID,
               session.active_ms >= 0, session.charged_seconds >= 0, session.reserved_seconds >= 0,
               session.command_version >= 0, wallet.available_seconds >= 0, wallet.available_seconds <= Int(Int32.max),

@@ -6,7 +6,7 @@ enum PreviewAudioError: LocalizedError {
     case inactive, invalid, limited, busy, unavailable
     var errorDescription: String? {
         switch self {
-        case .inactive: return "Start or resume test time before sending audio fixtures."
+        case .inactive: return "Start or resume session time before sending audio."
         case .invalid: return "The local audio response was invalid."
         case .limited: return "The local audio queue or frame limit was reached."
         case .busy: return "An earlier audio chunk is still running. Recover with a new explicit test after it finishes."
@@ -19,8 +19,8 @@ struct PreviewAudioStatus: Decodable {
     let simulated: Bool
     let format: String
     let channels: [Channel]
-    func validated() throws -> Self {
-        guard simulated, format == "pcm_s16le_16000_mono", channels.count == 2,
+    func validated(expectedSimulated: Bool = true) throws -> Self {
+        guard simulated == expectedSimulated, format == "pcm_s16le_16000_mono", channels.count == 2,
               Set(channels.map(\.channel)).count == 2,
               channels.allSatisfy({ (0...9_999_999).contains($0.next_sequence) }) else { throw PreviewAudioError.invalid }
         return self
@@ -36,9 +36,9 @@ struct PreviewAudioTranscript: Decodable, Identifiable {
     let format: String
     let billing: String
     var id: String { request_id }
-    func validated(channel: PreviewAudioChannel, sequence: Int) throws -> Self {
+    func validated(channel: PreviewAudioChannel, sequence: Int, expectedSimulated: Bool = true) throws -> Self {
         guard self.channel == channel, self.sequence == sequence, UUID(uuidString: request_id) != nil,
-              final, simulated, format == "pcm_s16le_16000_mono", billing == "active_session_time",
+              final, simulated == expectedSimulated, format == "pcm_s16le_16000_mono", billing == "active_session_time",
               text.utf8.count <= 2000 else { throw PreviewAudioError.invalid }
         return self
     }
@@ -87,7 +87,7 @@ final class PreviewAudioModel: ObservableObject {
             guard generation == current else { return }
             do {
                 guard let (persona, session) = context(), session.state == .active, let service else { throw PreviewAudioError.inactive }
-                let status = try await service.audioStatus(persona, session: session).validated()
+                let status = try await service.audioStatus(persona, session: session).validated(expectedSimulated: !persona.isManaged)
                 guard current == generation else { return }
                 try Task.checkCancellation()
                 guard status.channels.allSatisfy({ !$0.running }) else { throw PreviewAudioError.busy }
@@ -101,7 +101,7 @@ final class PreviewAudioModel: ObservableObject {
                 guard generation == current else { return }
                 transcripts.append(contentsOf: result.0 + result.1)
                 transcripts = Array(transcripts.suffix(20))
-                message = "Two generated-silence fixtures completed. No audio device or transcription provider was used."
+                message = persona.isManaged ? "Generated silence sent to the configured transcription provider. No audio device was opened." : "Two generated-silence fixtures completed. No audio device or transcription provider was used."
             } catch {
                 guard generation == current else { return }
                 message = (error as? PreviewAudioError)?.localizedDescription ?? PreviewAudioError.unavailable.localizedDescription
@@ -120,7 +120,7 @@ final class PreviewAudioModel: ObservableObject {
             let result = try await service.sendAudio(persona, session: session, channel: channel, sequence: next,
                                                      pcm: frame, key: UUID().uuidString)
             guard current == generation else { throw CancellationError() }
-            results.append(try result.validated(channel: channel, sequence: next)); next += 1
+            results.append(try result.validated(channel: channel, sequence: next, expectedSimulated: !persona.isManaged)); next += 1
         }
         try Task.checkCancellation()
         return results

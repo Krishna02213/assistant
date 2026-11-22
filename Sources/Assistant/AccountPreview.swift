@@ -48,6 +48,7 @@ struct PreviewAccountSnapshot: Equatable {
     let account: PreviewAccount
     let wallet: PreviewWallet
     var meteringAvailable = false
+    var managedAI = false
 }
 
 enum PreviewAccountError: LocalizedError {
@@ -56,12 +57,12 @@ enum PreviewAccountError: LocalizedError {
         switch self {
         case .configuration: return "The account preview requires a 127.0.0.1 backend URL."
         case .unavailable: return "Cannot reach the local backend. Start it using the preview setup instructions, then retry."
-        case .rejected(let status) where status == 401: return "This test sign-in was rejected. Choose a sample account and try again."
+        case .rejected(let status) where status == 401: return "Sign-in was rejected. Sign in again."
         case .rejected(let status) where status == 403: return "This account is disabled or access was denied."
-        case .rejected(let status) where status == 402: return "No test minutes remain in this account."
+        case .rejected(let status) where status == 402: return "No minutes remain in this account."
         case .rejected(let status) where status == 409: return "The session changed. Recover its current state before trying again."
         case .rejected: return "The local backend could not complete the request. Please retry."
-        case .response: return "The backend response is not a valid local account preview."
+        case .response: return "The backend response does not match this account or service mode."
         }
     }
 }
@@ -132,7 +133,7 @@ final class PreviewBackendClient: PreviewAccountService, PreviewAnswerService {
 
     func load(_ persona: PreviewPersona) async throws -> PreviewAccountSnapshot {
         struct Me: Decodable {
-            struct Capabilities: Decodable { let paid_sessions: Bool }
+            struct Capabilities: Decodable { let paid_sessions: Bool; let managed_ai: Bool?; let metered_sessions: Bool? }
             let account: PreviewAccount
             let mode: String
             let capabilities: Capabilities
@@ -152,7 +153,9 @@ final class PreviewBackendClient: PreviewAccountService, PreviewAnswerService {
         guard wallet.simulated == !managedMode, wallet.available_seconds >= 0, wallet.reserved_seconds >= 0 else {
             throw PreviewAccountError.response
         }
-        return PreviewAccountSnapshot(account: me.account, wallet: wallet, meteringAvailable: me.mode == "local-ledger")
+        let managedAI = managedMode && me.capabilities.managed_ai == true && me.capabilities.metered_sessions == true
+        guard !managedMode || me.capabilities.managed_ai != true || managedAI else { throw PreviewAccountError.response }
+        return PreviewAccountSnapshot(account: me.account, wallet: wallet, meteringAvailable: me.mode == "local-ledger" || managedAI, managedAI: managedAI)
     }
 
     func streamAnswer(_ persona: PreviewPersona, session meter: PreviewMeterSession, question: String,
@@ -166,7 +169,8 @@ final class PreviewBackendClient: PreviewAccountService, PreviewAnswerService {
             let operation = Task { @MainActor in
                 do {
                     guard UUID(uuidString: meter.id) != nil, meter.user_id == persona.rawValue,
-                          meter.state == .active, persona.isManaged == self.managedMode else { throw PreviewAnswerError.inactive }
+                          meter.state == .active, persona.isManaged == self.managedMode,
+                          !self.managedMode || purpose == .answer else { throw PreviewAnswerError.inactive }
                     var request = URLRequest(url: baseURL.appendingPathComponent(purpose.path(sessionID: meter.id)))
                     request.httpMethod = "POST"
                     request.setValue("Bearer \(persona.token)", forHTTPHeaderField: "Authorization")
@@ -179,7 +183,7 @@ final class PreviewBackendClient: PreviewAccountService, PreviewAnswerService {
                     guard let http = response as? HTTPURLResponse else { throw PreviewAnswerError.invalidResponse }
                     guard http.statusCode == 200 else { throw PreviewAnswerError.rejected(http.statusCode) }
                     guard http.mimeType == "text/event-stream" else { throw PreviewAnswerError.invalidResponse }
-                    var parser = PreviewAnswerByteParser(expectedPurpose: purpose)
+                    var parser = PreviewAnswerByteParser(expectedPurpose: purpose, expectedSimulated: !self.managedMode)
                     for try await byte in bytes {
                         try Task.checkCancellation()
                         if let event = try parser.consume(byte) {
@@ -201,7 +205,7 @@ extension PreviewBackendClient: PreviewAudioService {
     func audioStatus(_ persona: PreviewPersona, session meter: PreviewMeterSession) async throws -> PreviewAudioStatus {
         guard UUID(uuidString: meter.id) != nil, meter.user_id == persona.rawValue, meter.state == .active, persona.isManaged == managedMode else { throw PreviewAudioError.inactive }
         let value: PreviewAudioStatus = try await request("v1/sessions/\(meter.id)/audio", persona: persona)
-        return try value.validated()
+        return try value.validated(expectedSimulated: !managedMode)
     }
 
     func sendAudio(_ persona: PreviewPersona, session meter: PreviewMeterSession, channel: PreviewAudioChannel,
@@ -222,7 +226,7 @@ extension PreviewBackendClient: PreviewAudioService {
             try Task.checkCancellation()
             guard let http = response as? HTTPURLResponse, http.statusCode == 200,
                   http.mimeType == "application/json", data.count <= 16_384 else { throw PreviewAudioError.unavailable }
-            return try JSONDecoder().decode(PreviewAudioTranscript.self, from: data).validated(channel: channel, sequence: sequence)
+            return try JSONDecoder().decode(PreviewAudioTranscript.self, from: data).validated(channel: channel, sequence: sequence, expectedSimulated: !managedMode)
         } catch {
             if Task.isCancelled { throw CancellationError() }
             throw (error as? PreviewAudioError) ?? PreviewAudioError.unavailable
@@ -305,7 +309,8 @@ final class AccountPreviewModel: ObservableObject {
             let value = try await service.load(persona)
             guard current == generation else { return }
             snapshot = value; message = nil
-            if value.meteringAvailable { await meter.recover(pauseActive: meter.needsRecovery) }
+            if meter.isEnabled != value.meteringAvailable { await meter.attach(persona, enabled: value.meteringAvailable) }
+            else if value.meteringAvailable { await meter.recover(pauseActive: meter.needsRecovery) }
         } catch {
             guard current == generation else { return }
             message = (error as? PreviewAccountError)?.localizedDescription ?? PreviewAccountError.unavailable.localizedDescription
@@ -325,6 +330,7 @@ final class AccountPreviewModel: ObservableObject {
             guard value.account.id == selected.rawValue else { throw PreviewAccountError.response }
             persona = selected; snapshot = value; message = nil
             meter.renewIdentity(selected)
+            if meter.isEnabled != value.meteringAvailable { await meter.attach(selected, enabled: value.meteringAvailable) }
         } catch {
             guard current == generation else { return }
             // Failure must not leave an old credential appearing refreshed.

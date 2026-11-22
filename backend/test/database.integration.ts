@@ -2,6 +2,8 @@ import { test } from 'node:test';
 import type { TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -752,12 +754,17 @@ test('managed adapters require signed metered ownership and label successful out
   const request=(path:string,options:RequestInit={})=>fetch(`http://127.0.0.1:${address.port}${path}`,{
     ...options,headers:{authorization:`Bearer ${jwt}`,...options.headers}});
   assert.equal((await request('/v1/auth/bootstrap',{method:'POST'})).status,200);
+  const capabilities=(await (await request('/v1/me')).json()).capabilities;
+  assert.equal(capabilities.managed_ai,true);assert.equal(capabilities.metered_sessions,true);
+  assert.equal(capabilities.paid_sessions,false);
   await assert.rejects(billing.prepare(subject,'no-paid-credit',sessionId),/insufficient_credit/);
   assert.equal(calls,0);
   await billing.grantIncludedSeconds(subject,'managed-fixture-invoice',60);
   const prepared=await billing.prepare(subject,'managed-prepare',sessionId);
   const active=await billing.act(subject,prepared.session.id,'activate','managed-activate',sessionId);
   const path=`/v1/sessions/${active.session.id}`;
+  const meter=await (await request('/v1/sessions/current')).json();
+  assert.equal(meter.current.simulated_services,false);
   const status=await request(path+'/audio');
   assert.equal(status.status,200);assert.equal((await status.json()).simulated,false);
   const headers={'content-type':'application/json','idempotency-key':'managed-answer','x-session-version':String(active.session.command_version)};
@@ -771,6 +778,18 @@ test('managed adapters require signed metered ownership and label successful out
   assert.equal(audio.status,200);const transcript=await audio.json();
   assert.equal(transcript.simulated,false);assert.equal(transcript.text,'');assert.equal(calls,2);
   await billing.act(subject,active.session.id,'stop','managed-stop',sessionId);
+  // Optional real Swift HTTP client check; upstream identity and AI are still fixtures.
+  if(process.env.ASSISTANT_NATIVE_SMOKE_BINARY){
+    const result=await promisify(execFile)(process.env.ASSISTANT_NATIVE_SMOKE_BINARY,['--managed-session-smoke'],{
+      timeout:15_000,maxBuffer:16_384,env:{PATH:process.env.PATH,
+        ASSISTANT_MANAGED_FIXTURE:'true',ASSISTANT_MANAGED_FIXTURE_TOKEN:jwt,
+        ASSISTANT_PREVIEW_BACKEND_URL:`http://127.0.0.1:${address.port}`},
+    });
+    assert.match(result.stdout,/Managed native HTTP smoke passed/);
+    assert.equal(calls,4);
+    assert.equal(await billing.current(subject,sessionId),null);
+    t.diagnostic(result.stdout.trim());
+  }
   await assertLedger(pool,subject);
 });
 

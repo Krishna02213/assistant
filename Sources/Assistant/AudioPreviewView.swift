@@ -6,7 +6,7 @@ struct PreviewAudioPanel: View {
     var body: some View {
         DisclosureGroup("Audio relay test") {
             VStack(alignment: .leading, spacing: 6) {
-                Text("Sends 100 ms of generated silence on each channel. No microphone or call is captured. Test time must be running.")
+                Text("Sends 100 ms of generated silence on each channel. No microphone or call is captured. Session time must be running. In managed mode this invokes the configured transcription provider.")
                     .font(.caption).foregroundStyle(.secondary)
                 HStack {
                     Button("Send silence pair") { audio.sendSilencePair { meter.activeAnswerContext } }

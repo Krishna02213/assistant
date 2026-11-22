@@ -14,7 +14,7 @@ struct MeteredOverlayView: View {
             HStack {
                 Label("Assistant", systemImage: "waveform.circle.fill").font(.headline)
                 Spacer()
-                Text("SIMULATED").font(.caption.bold()).foregroundStyle(.teal)
+                Text(account.snapshot?.managedAI == true ? "MANAGED AI" : "SIMULATED").font(.caption.bold()).foregroundStyle(.teal)
                 Button("Pause & hide", action: close)
             }
             Text(account.snapshot?.account.email ?? "Signed out").font(.caption).foregroundStyle(.secondary)
@@ -35,7 +35,7 @@ struct MeteredOverlayView: View {
                     }
                     Button("Stop") { Task { await meter.act(.stop) } }.disabled(meter.isBusy)
                 } else {
-                    Button("Start test session") { Task { await meter.start() } }
+                    Button(account.snapshot?.managedAI == true ? "Start session" : "Start test session") { Task { await meter.start() } }
                         .disabled(meter.isBusy || meter.needsRecovery || !meter.isEnabled ||
                                   (meter.remainingSeconds() ?? account.snapshot?.wallet.available_seconds ?? 0) <= 0)
                 }
@@ -51,14 +51,14 @@ struct MeteredOverlayView: View {
                     .accessibilityLabel("Next answer").disabled(answers.selectedAnswer >= answers.answerCount - 1)
             }
             Divider()
-            PreviewPurposePicker(answers: answers)
+            if account.snapshot?.managedAI != true { PreviewPurposePicker(answers: answers) }
             PreviewAudioPanel(audio: account.audio, meter: meter)
-            CaptureCheckPanel(model: account.captureCheck, meter: meter)
+            CaptureCheckPanel(model: account.captureCheck, meter: meter, managed: account.snapshot?.managedAI == true)
             ScrollView {
                 if let card = answers.displayedCard {
                     CardView(card: card, fontSize: fontSize).frame(maxWidth: .infinity, alignment: .leading)
                 } else {
-                    Text("Start a test session, then type a question below.")
+                    Text("Start a session, then type a question below.")
                         .foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
                 }
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -79,7 +79,7 @@ struct MeteredOverlayView: View {
                 Spacer()
                 Button("Clear history") { answers.clear() }
             }
-            Text("Test minutes run until paused or stopped. Hide pauses; Clear history only clears text. Live transcription and screen capture are not connected.")
+            Text(account.snapshot?.managedAI == true ? "Minutes run until paused or stopped. Hide pauses; Clear history only clears text. Audio is sent to the configured transcription provider when capture starts. Screen requests are not connected." : "Test minutes run until paused or stopped. Hide pauses; Clear history only clears text. Live transcription and screen capture are not connected.")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
         .padding(18).frame(minWidth: 480, minHeight: 480)

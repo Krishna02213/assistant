@@ -55,6 +55,8 @@ export function createLocalServer(deps: Dependencies) {
   if (deps.providerMode === 'managed' && (mode !== 'local-supabase' || !deps.auth || !deps.billing || !deps.answerRequests || !deps.audioRelay || !deps.audioProvider)) {
     throw new Error('Managed provider access requires verified auth and metered stores.');
   }
+  const meterResponse = <T extends {simulated_services:boolean}>(value:T) =>
+    ({...value, simulated_services:deps.providerMode !== 'managed'});
   const server = createServer(async (req, res) => {
     const requestId = randomUUID();
     const abort = new AbortController();
@@ -163,22 +165,24 @@ export function createLocalServer(deps: Dependencies) {
         const rawKey = req.headers['idempotency-key'];
         const key = typeof rawKey === 'string' ? rawKey : '';
         if (req.url === '/v1/sessions') {
-          json(res, 200, await deps.billing.prepare(account.id, key, identity.sessionId));
+          json(res, 200, meterResponse(await deps.billing.prepare(account.id, key, identity.sessionId)));
         } else if (req.url === '/v1/sessions/current') {
-          json(res, 200, { current: await deps.billing.current(account.id, identity.sessionId) });
+          const current=await deps.billing.current(account.id, identity.sessionId);
+          json(res, 200, { current: current ? meterResponse(current) : null });
         } else if (sessionMatch?.[2]) {
           const rawVersion = req.headers['x-session-version'];
           if (sessionMatch[2] !== 'stop' && rawVersion === undefined) throw new ApiError(428, 'session_version_required');
           if (rawVersion !== undefined && (typeof rawVersion !== 'string' || !/^\d{1,10}$/.test(rawVersion) || Number(rawVersion) > 2_147_483_647)) {
             throw new ApiError(400, 'invalid_session_version');
           }
-          json(res, 200, await deps.billing.act(account.id, sessionMatch[1], sessionMatch[2] as SessionAction, key, identity.sessionId,
-            rawVersion === undefined ? undefined : Number(rawVersion)));
+          json(res, 200, meterResponse(await deps.billing.act(account.id, sessionMatch[1], sessionMatch[2] as SessionAction, key, identity.sessionId,
+            rawVersion === undefined ? undefined : Number(rawVersion))));
         } else if (sessionMatch) {
-          json(res, 200, await deps.billing.get(account.id, sessionMatch[1], identity.sessionId));
+          json(res, 200, meterResponse(await deps.billing.get(account.id, sessionMatch[1], identity.sessionId)));
         }
       } else if (req.url === '/v1/me') {
-        json(res, 200, { account, mode, capabilities: { paid_sessions: false, demo_answers: !deps.auth && !deps.billing } });
+        json(res, 200, { account, mode, capabilities: { paid_sessions: false, demo_answers: !deps.auth && !deps.billing,
+          ...(deps.providerMode === 'managed' ? {managed_ai:true,metered_sessions:true} : {}) } });
       } else if (req.url === '/v1/wallet') {
         await deps.billing?.current(account.id, identity.sessionId);
         const wallet = await deps.accounts.getWallet(account.id);

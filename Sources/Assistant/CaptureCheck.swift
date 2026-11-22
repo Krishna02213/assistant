@@ -215,8 +215,8 @@ final class CaptureCheckModel: ObservableObject {
                 guard current == generation else { return }
                 guard let (persona, session) = meter.activeAnswerContext, session.id == ownedSession,
                       let me = pair[.me], let them = pair[.them] else { throw (preparationFailure as? CaptureCheckError) ?? CaptureCheckError.unavailable }
-                message = continuous ? "Continuous capture active; transcription is simulated (60-second beta limit)." : "Sending one-second samples to the local simulated relay…"
-                let status = try await service.audioStatus(persona, session: session).validated()
+                message = persona.isManaged ? "Capture active; using the configured transcription provider (60-second beta limit)." : (continuous ? "Continuous capture active; transcription is simulated (60-second beta limit)." : "Sending one-second samples to the local simulated relay…")
+                let status = try await service.audioStatus(persona, session: session).validated(expectedSimulated: !persona.isManaged)
                 guard status.channels.allSatisfy({ !$0.running }), current == generation else { throw CaptureCheckError.unavailable }
                 let mineSequence = status.channels.first { $0.channel == .me }!.next_sequence
                 let theirsSequence = status.channels.first { $0.channel == .them }!.next_sequence
@@ -248,12 +248,12 @@ final class CaptureCheckModel: ObservableObject {
                 async let theirs = service.sendAudio(persona, session: session, channel: .them, sequence: theirsSequence, pcm: them, key: UUID().uuidString)
                 let results = try await (mine, theirs)
                 guard current == generation else { return }
-                let validated = [try results.0.validated(channel: .me, sequence: mineSequence), try results.1.validated(channel: .them, sequence: theirsSequence)]
+                let validated = [try results.0.validated(channel: .me, sequence: mineSequence, expectedSimulated: !persona.isManaged), try results.1.validated(channel: .them, sequence: theirsSequence, expectedSimulated: !persona.isManaged)]
                 finishing = true
                 await meter.act(.stop)
                 guard generation == current else { return }
                 transcripts = validated
-                message = meter.snapshot?.session.state == .stopped ? "Capture check complete. Devices stopped; simulated transcription only." : "Capture ended. Session stop is unconfirmed; recover the meter."
+                message = meter.snapshot?.session.state == .stopped ? (persona.isManaged ? "Capture complete. Devices stopped." : "Capture check complete. Devices stopped; simulated transcription only.") : "Capture ended. Session stop is unconfirmed; recover the meter."
             } catch {
                 guard generation == current else { return }
                 source?.stop(); mailbox?.clear(); finishing = true
@@ -292,10 +292,10 @@ final class CaptureCheckModel: ObservableObject {
             let value = try await meter.withAudioContext { persona, session in
                 guard persona.rawValue == owner, session.id == sessionID else { throw ContinuousAudioError.interrupted }
                 return try await service.sendAudio(persona, session: session, channel: channel,
-                    sequence: next, pcm: frame, key: UUID().uuidString)
+                    sequence: next, pcm: frame, key: UUID().uuidString).validated(channel: channel, sequence: next, expectedSimulated: !persona.isManaged)
             }
             guard generation == current else { throw CancellationError() }
-            transcripts.append(try value.validated(channel: channel, sequence: next))
+            transcripts.append(value)
             transcripts = Array(transcripts.suffix(40))
             pending = nil; next += 1; lastFrame = .now
         }

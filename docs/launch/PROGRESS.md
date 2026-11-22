@@ -1,5 +1,22 @@
 # Launch work progress
 
+## 2026-11-23 — Managed native session and provider consumption
+
+Connected managed-account capabilities to native metering, typed-answer SSE and
+audio transports. Strict mode matching prevents canned output appearing as managed
+AI and vice versa. The managed workspace now exposes its supported controls with
+truthful labels; unsupported AI actions stay hidden and transport-blocked.
+Capability removal stops owned time; renewal can adopt newly configured access.
+
+Verification: 362 native checks (224 preview + 138 original), strict backend
+typecheck and 35 offline tests, plus 43 database tests. An actual compiled Swift
+HTTP smoke passed signed bootstrap, capability discovery, session lifecycle,
+silence, SSE answer, pause/resume and stop against generated identities and mocked
+upstream responses, with no active session left and reconciled ledger. No paid
+APIs, real devices, credentials, production configuration or installed-app changes.
+All provider call gates remain off. Payments, website and real-service/device
+verification are still pending. [Scope and reproduction](MANAGED_NATIVE_SESSION.md).
+
 ## 2026-11-22 — Guarded backend provider adapters
 
 Added configuration-ready Claude SSE and Deepgram PCM transcription adapters with

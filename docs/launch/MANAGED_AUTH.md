@@ -75,12 +75,12 @@ a fixture. Keychain failure cannot leave the account appearing signed in.
 
 ## Current scope
 
-Managed login does not yet enable Claude/audio/payment routes in local-supabase.
-The account screen shows the verified balance and says the services are not
-configured. New accounts receive zero minutes; there is no free-credit/grant
-shortcut. Existing fake metered workspace flows remain separate until managed
-provider/billing adapters are connected. This is a native auth milestone, not a
-claim that the complete functional beta or Day 1 is finished.
+As of November 23, managed login enables the native meter/answer/audio workspace
+only when the backend explicitly advertises managed capabilities. See
+MANAGED_NATIVE_SESSION.md for the new fixture-tested integration. Without configured
+providers the account screen shows its verified balance with services unavailable.
+New accounts receive zero minutes; there is no free-credit/grant shortcut. Payment
+routes, live verification and the complete functional beta remain unfinished.
 
 Build and --account-selftest pass 33 auth checks plus 152 existing preview checks;
 --selftest passes 138 existing checks (323 total). Coverage includes configuration,

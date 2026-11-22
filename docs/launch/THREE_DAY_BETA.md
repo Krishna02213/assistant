@@ -29,8 +29,10 @@ are unverified because the owner confirmed there is no Supabase project yet.
 See MANAGED_AUTH.md. The bounded continuous capture pipeline is now also implemented and fixture-tested;
 see CONTINUOUS_AUDIO.md. Day 1 is not yet complete: real-device capture and live
 provider connections remain outstanding. Backend Claude/transcription adapters
-are now configuration-ready and offline-tested (MANAGED_PROVIDERS.md); native
-managed meter/provider consumption still needs integration. No paid calls were made.
+are now configuration-ready and offline-tested (MANAGED_PROVIDERS.md). Native
+managed meter/provider consumption is now integrated and passes a compiled Swift
+HTTP fixture journey (MANAGED_NATIVE_SESSION.md). Live/device checks still remain;
+no paid calls were made.
 
 ## Dependencies and accounting
 

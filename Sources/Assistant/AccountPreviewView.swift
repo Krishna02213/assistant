@@ -21,7 +21,7 @@ struct AccountPreviewView: View {
                 Text(managedAuth == nil ? "LOCAL ONLY" : "DEV BACKEND").font(.caption.weight(.semibold)).padding(8)
                     .background(.teal.opacity(0.12), in: Capsule())
             }
-            Text(managedAuth == nil ? "Explore the account experience with sample data. No real sign-in, payment or AI calls happen here." : "Managed sign-in is configured. Account verification uses the local backend. Payments and AI are not enabled.")
+            Text(managedAuth == nil ? "Explore the account experience with sample data. No real sign-in, payment or AI calls happen here." : "Managed sign-in is configured. Account verification uses the local backend. Session and AI access depend on backend configuration. Purchases are not connected.")
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             if let snapshot = model.snapshot {
                 VStack(alignment: .leading, spacing: 14) {
@@ -30,7 +30,7 @@ struct AccountPreviewView: View {
                     Text(snapshot.account.email).textSelection(.enabled)
                     Divider()
                     PreviewAccountDataView(data: model.accountData)
-                    if managedAuth == nil { PreviewMeterPanel(meter: model.meter, account: snapshot) }
+                    if managedAuth == nil || snapshot.meteringAvailable { PreviewMeterPanel(meter: model.meter, account: snapshot) }
                     else {
                         Text("Available time: \(snapshot.wallet.formattedBalance)").font(.title2)
                         Text("Managed AI and purchases are not configured yet.").font(.caption).foregroundStyle(.secondary)
@@ -38,7 +38,7 @@ struct AccountPreviewView: View {
                     if snapshot.meteringAvailable {
                         Button("Open assistant workspace", action: openWorkspace)
                             .buttonStyle(.borderedProminent).tint(.teal)
-                        PreviewAnswerPanel(meter: model.meter, answers: model.answers)
+                        PreviewAnswerPanel(meter: model.meter, answers: model.answers, managed: snapshot.managedAI)
                     }
                     HStack {
                         Button("Refresh balance") { Task { await model.refresh() } }.disabled(model.isBusy)
@@ -154,17 +154,18 @@ final class AccountPreviewDelegate: NSObject, NSApplicationDelegate, NSWindowDel
 private struct PreviewAnswerPanel: View {
     @ObservedObject var meter: PreviewMeterModel
     @ObservedObject var answers: PreviewAnswerModel
+    var managed = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Divider()
-            Text("Simulated answer").font(.headline)
-            PreviewPurposePicker(answers: answers)
+            Text(managed ? "Ask Assistant" : "Simulated answer").font(.headline)
+            if !managed { PreviewPurposePicker(answers: answers) }
             TextEditor(text: $answers.question).font(.system(size: 12))
                 .frame(height: 58).overlay(RoundedRectangle(cornerRadius: 5).stroke(.secondary.opacity(0.25)))
                 .accessibilityLabel("Test question")
             HStack {
-                Button(answers.purpose == .answer ? "Ask test question" : "Run test action") {
+                Button(managed ? "Ask question" : (answers.purpose == .answer ? "Ask test question" : "Run test action")) {
                     answers.submit { meter.activeAnswerContext }
                 }
                     .disabled(answers.isStreaming || meter.activeAnswerContext == nil || answers.question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -173,7 +174,7 @@ private struct PreviewAnswerPanel: View {
                     Button("Cancel response", action: answers.cancel)
                 }
             }
-            Text("Requires a running test session. Cancelling a response does not pause the session timer.")
+            Text("Requires a running session. Cancelling a response does not pause the session timer.")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             if let card = answers.displayedCard {
                 ScrollView {
@@ -195,14 +196,14 @@ private struct PreviewMeterPanel: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(account.meteringAvailable ? "Test time remaining" : "Sample time available")
+            Text(account.managedAI ? "Time remaining" : (account.meteringAvailable ? "Test time remaining" : "Sample time available"))
                 .font(.callout).foregroundStyle(.secondary)
             TimelineView(.periodic(from: .now, by: 1)) { _ in
                 Text(time(meter.remainingSeconds() ?? (account.wallet.available_seconds + account.wallet.reserved_seconds)))
                     .font(.system(size: 36, weight: .semibold, design: .rounded)).monospacedDigit()
             }
             if account.meteringAvailable {
-                Text("Local sessions consume test minutes. Real AI and subscription payments are not connected.")
+                Text(account.managedAI ? "Active sessions use your included minutes. AI requests use the configured backend providers. Purchases are not connected yet." : "Local sessions consume test minutes. Real AI and subscription payments are not connected.")
                     .font(.callout).foregroundStyle(.secondary)
                 if let value = meter.snapshot {
                     HStack {
@@ -214,7 +215,7 @@ private struct PreviewMeterPanel: View {
                         }
                     }.font(.callout)
                     if !value.session.state.isOpen {
-                        Text("Final charge: \(value.session.charged_seconds)s of test time.")
+                        Text("Final charge: \(value.session.charged_seconds)s of active time.")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 }
@@ -229,7 +230,7 @@ private struct PreviewMeterPanel: View {
                         }
                         Button("Stop session") { Task { await meter.act(.stop) } }
                     } else {
-                        Button("Start test session") { Task { await meter.start() } }
+                        Button(account.managedAI ? "Start session" : "Start test session") { Task { await meter.start() } }
                             .buttonStyle(.borderedProminent).tint(.teal)
                             .disabled(meter.isBusy || meter.needsRecovery || !meter.isEnabled ||
                                       (meter.snapshot?.wallet.total ?? account.wallet.available_seconds) <= 0)

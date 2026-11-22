@@ -5,8 +5,9 @@
 Owner approved the three-day beta plan on 2026-11-22 and excluded public launch.
 The owner also confirmed there is still no Supabase project; build configuration-
 ready integration. [Nov 22–24 execution checklist](THREE_DAY_BETA.md). Native
-managed auth is now implemented/tested offline, but live login, continuous capture,
-real AI/transcription, checkout and the website remain incomplete. The Claude-call
+managed auth, bounded continuous capture and managed native meter/AI transports are
+implemented/tested with fixtures. Live login/device/provider verification, checkout
+and the website remain incomplete. The Claude-call
 restriction remains active. Historical launch schedules below are not current.
 
 Additional 2026-11-18 milestone: the Mac preview now consumes persistent test
@@ -19,7 +20,8 @@ This completes local native timer integration, not main-overlay AI/audio meterin
 allowance of managed AI/transcription minutes. The credit/session backend is now
 implemented and tested locally, including one-time invoice-source grants and timed
 leases. [Scope and setup](CREDIT_SESSIONS.md). Subscription checkout/renewals,
-native timer integration and actual provider usage are not connected yet.
+actual paid provider usage remain unverified. Native managed timer/provider
+consumption is now integrated; see [Nov 23 evidence](MANAGED_NATIVE_SESSION.md).
 
 ## Historical target: ten working days (superseded on 2026-11-22)
 

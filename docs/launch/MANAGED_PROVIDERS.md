@@ -1,8 +1,9 @@
 # Backend provider adapters
 
 Implemented on November 22, 2026. Configuration-ready code only; no paid requests
-have been made. Native managed-account metering/provider controls remain disabled
-until their authenticated client integration is completed. The local sample flow
+have been made. As of November 23, native managed-account metering/provider controls
+are integrated and fixture-tested (MANAGED_NATIVE_SESSION.md); they remain disabled
+unless the configured backend explicitly advertises access. The local sample flow
 continues to use canned providers. This is not yet an end-to-end live AI beta.
 
 The backend now supports Claude Messages SSE for typed questions and Deepgram
@@ -29,8 +30,8 @@ The server rejects enabled providers in public sample-identity modes. Verified
 current identity, account status, active owned session, credit reservation, token
 expiry, command version, request deduplication and admission budgets still apply.
 There is no public credit-grant endpoint. New managed accounts have zero seconds.
-Responses and audio status carry `simulated:false` in managed mode. Native preview
-parsers intentionally still require simulated output; live client support is next.
+Responses, audio status and metering snapshots carry false simulation markers in
+managed mode. Native parsers enforce the configured service mode on every response.
 
 ## Bounds and limitations
 
