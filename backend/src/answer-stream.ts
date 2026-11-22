@@ -21,6 +21,7 @@ export async function streamMeteredAnswer(options: {
   requestId: string; authSessionId?: string; tokenExpiresAt: number; now: () => number;
   question: string; response: ServerResponse; clientSignal: AbortSignal;
   purpose?: AIPurpose;
+  simulated?: boolean;
 }) {
   const { response, store, userId, sessionId, requestId, authSessionId } = options;
   const abort = new AbortController();
@@ -53,7 +54,7 @@ export async function streamMeteredAnswer(options: {
   try {
     await check(); // Recheck after admission, before starting the provider adapter.
     response.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' });
-    await event('started', { request_id: requestId, simulated: true, purpose: options.purpose ?? 'answer' });
+    await event('started', { request_id: requestId, simulated: options.simulated ?? true, purpose: options.purpose ?? 'answer' });
     iterator = options.provider.stream(options.question, abort.signal)[Symbol.asyncIterator]();
     let bytes = 0;
     let chunks = 0;
@@ -70,7 +71,7 @@ export async function streamMeteredAnswer(options: {
     finalizing = true;
     clearInterval(watcher);
     if (!await store.finish(requestId, 'completed')) throw new BillingError(409, 'answer_interrupted');
-    await event('completed', { simulated: true, billing: 'active_session_time', purpose: options.purpose ?? 'answer' });
+    await event('completed', { simulated: options.simulated ?? true, billing: 'active_session_time', purpose: options.purpose ?? 'answer' });
     response.end();
   } catch (error) {
     const code = error instanceof BillingError ? error.code : abort.signal.reason instanceof BillingError ? abort.signal.reason.code : 'provider_failed';

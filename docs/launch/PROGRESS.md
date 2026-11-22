@@ -1,5 +1,21 @@
 # Launch work progress
 
+## 2026-11-22 — Guarded backend provider adapters
+
+Added configuration-ready Claude SSE and Deepgram PCM transcription adapters with
+server-only keys, explicit disabled-by-default call gates, fixed endpoints,
+bounded input/output/deadlines, cancellation and sanitized errors. Managed mode
+requires verified auth and metered stores; sample identities cannot enable it.
+Managed output/status reports `simulated:false`. Empty transcription is accepted
+as silence in the backend and native preview.
+
+Verification: 35 backend offline tests plus strict typechecking, 43 isolated
+database integration tests and 339 native checks (201 preview + 138 original).
+Signed-account integration checks use generated credentials and injected provider
+responses. No paid Claude/STT requests, real capture, credentials, hosted services
+or original installed-app changes. Native live-provider consumption, real-device
+verification, payments and website remain pending. [Details](MANAGED_PROVIDERS.md).
+
 ## 2026-11-22 — Bounded continuous audio pipeline
 
 Extended the existing real-capture adapter to a reusable bounded PCM receiver and

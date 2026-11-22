@@ -19,6 +19,7 @@ import { FakeActionProvider, actionPurposes } from '../src/ai-actions.ts';
 import type { ActionProvider } from '../src/ai-actions.ts';
 import { FakeAudioProvider, PostgresAudioRelay } from '../src/audio-relay.ts';
 import type { AudioProvider } from '../src/audio-relay.ts';
+import { ClaudeAnswerProvider, DeepgramAudioProvider } from '../src/managed-providers.ts';
 
 const migrationNames = ['001_accounts_wallets.sql','002_auth_sessions.sql','003_credit_sessions.sql',
   '004_wallet_projection_guard.sql','005_session_command_version.sql','006_answer_requests.sql','007_ai_action_purposes.sql','008_audio_requests.sql'];
@@ -718,6 +719,59 @@ test('dual-channel audio produces normalized fixtures without storing PCM/transc
   f.advance(1100);
   const current=await f.billing.current('alice');assert.equal(current?.session.charged_seconds,1);
   await assertLedger(f.pool);
+});
+
+test('silent audio completes with an empty transcript and settles its request',async t=>{
+  const f=await audioFixture(t,{async transcribe(){return '';}});
+  const response=await f.request('me',0,'silent-frame');
+  assert.equal(response.status,200);
+  assert.equal((await response.json()).text,'');
+  const rows=(await f.pool.query('SELECT state FROM assistant.audio_requests')).rows;
+  assert.equal(rows.length,1);assert.equal(rows[0].state,'completed');
+});
+
+test('managed adapters require signed metered ownership and label successful output as real',async t=>{
+  const pool=await database(t);await migrate(pool);
+  const accounts=new PostgresAccounts(pool),billing=new PostgresBilling(pool);
+  let calls=0;
+  const answers=new ClaudeAnswerProvider({apiKey:'fixture-provider-key',model:'fixture',authorized:true,fetcher:async()=>{
+    calls++;
+    const event=(type:string,extra:object={})=>`event: ${type}\ndata: ${JSON.stringify({type,...extra})}\n\n`;
+    return new Response(event('message_start')+event('content_block_delta',{delta:{type:'text_delta',text:'Fixture answer'}})+
+      event('message_delta',{delta:{stop_reason:'end_turn'}})+event('message_stop'),{headers:{'content-type':'text/event-stream'}});
+  }});
+  const audioProvider=new DeepgramAudioProvider({apiKey:'fixture-provider-key',model:'fixture',authorized:true,fetcher:async()=>{
+    calls++;return Response.json({results:{channels:[{alternatives:[{transcript:''}]}]}});
+  }});
+  const server=createLocalServer({identity:provider(),accounts,auth:accounts,billing,now:Date.now,answers,audioProvider,
+    providerMode:'managed',answerRequests:new PostgresAnswerRequests(pool,billing),audioRelay:new PostgresAudioRelay(pool,billing)});
+  await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));
+  t.after(()=>new Promise<void>(resolve=>{server.close(()=>resolve());server.closeAllConnections();}));
+  const address=server.address();assert(address&&typeof address!=='string');
+  const jwt=await token();
+  const request=(path:string,options:RequestInit={})=>fetch(`http://127.0.0.1:${address.port}${path}`,{
+    ...options,headers:{authorization:`Bearer ${jwt}`,...options.headers}});
+  assert.equal((await request('/v1/auth/bootstrap',{method:'POST'})).status,200);
+  await assert.rejects(billing.prepare(subject,'no-paid-credit',sessionId),/insufficient_credit/);
+  assert.equal(calls,0);
+  await billing.grantIncludedSeconds(subject,'managed-fixture-invoice',60);
+  const prepared=await billing.prepare(subject,'managed-prepare',sessionId);
+  const active=await billing.act(subject,prepared.session.id,'activate','managed-activate',sessionId);
+  const path=`/v1/sessions/${active.session.id}`;
+  const status=await request(path+'/audio');
+  assert.equal(status.status,200);assert.equal((await status.json()).simulated,false);
+  const headers={'content-type':'application/json','idempotency-key':'managed-answer','x-session-version':String(active.session.command_version)};
+  assert.equal((await request(path+'/answers',{method:'POST',headers:{...headers,authorization:'Bearer local-alice'},body:'{"question":"fixture"}'})).status,401);
+  assert.equal(calls,0);
+  const answer=await request(path+'/answers',{method:'POST',headers,body:'{"question":"fixture"}'});
+  assert.equal(answer.status,200);const wire=await answer.text();
+  assert(wire.includes('"simulated":false'));assert(wire.includes('Fixture answer'));assert(!wire.includes('event: error'));
+  const audio=await request(path+'/audio/me',{method:'POST',headers:{...headers,'content-type':'application/octet-stream',
+    'idempotency-key':'managed-audio','x-audio-format':'pcm_s16le_16000_mono','x-audio-sequence':'0'},body:Buffer.alloc(320)});
+  assert.equal(audio.status,200);const transcript=await audio.json();
+  assert.equal(transcript.simulated,false);assert.equal(transcript.text,'');assert.equal(calls,2);
+  await billing.act(subject,active.session.id,'stop','managed-stop',sessionId);
+  await assertLedger(pool,subject);
 });
 
 test('audio rejects invalid format, oversized/odd/empty frames and wrong identity/version before adapter use',async t=>{

@@ -98,6 +98,8 @@ enum AudioPreviewTests {
         interrupted.stop(clear: true); await queued.value
         check(delayed.statusCalls == queuedCount, "logout invalidates queued fixture before dispatch")
 
+        do { _ = try transcript(.me, 0, text: "").validated(channel: .me, sequence: 0); check(true, "silence accepts an empty transcript") }
+        catch { check(false, "silence accepts an empty transcript") }
         do { _ = try transcript(.me, 0).validated(channel: .them, sequence: 0); check(false, "wrong-channel response rejected") }
         catch { check(true, "wrong-channel response rejected") }
         do { _ = try transcript(.me, 0).validated(channel: .me, sequence: 1); check(false, "wrong sequence rejected") }

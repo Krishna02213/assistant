@@ -28,7 +28,9 @@ also pass. Real Google/email delivery and actual Keychain/browser credential use
 are unverified because the owner confirmed there is no Supabase project yet.
 See MANAGED_AUTH.md. The bounded continuous capture pipeline is now also implemented and fixture-tested;
 see CONTINUOUS_AUDIO.md. Day 1 is not yet complete: real-device capture and live
-provider connections remain outstanding.
+provider connections remain outstanding. Backend Claude/transcription adapters
+are now configuration-ready and offline-tested (MANAGED_PROVIDERS.md); native
+managed meter/provider consumption still needs integration. No paid calls were made.
 
 ## Dependencies and accounting
 

@@ -52,5 +52,6 @@ export type Dependencies = {
   actions?: ActionProvider;
   audioRelay?: PostgresAudioRelay;
   audioProvider?: AudioProvider;
+  providerMode?: 'simulated' | 'managed';
   mode?: 'local-fake' | 'local-supabase' | 'local-ledger';
 };

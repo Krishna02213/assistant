@@ -39,7 +39,7 @@ struct PreviewAudioTranscript: Decodable, Identifiable {
     func validated(channel: PreviewAudioChannel, sequence: Int) throws -> Self {
         guard self.channel == channel, self.sequence == sequence, UUID(uuidString: request_id) != nil,
               final, simulated, format == "pcm_s16le_16000_mono", billing == "active_session_time",
-              !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, text.utf8.count <= 2000 else { throw PreviewAudioError.invalid }
+              text.utf8.count <= 2000 else { throw PreviewAudioError.invalid }
         return self
     }
 }

@@ -19,7 +19,7 @@ struct PreviewAudioPanel: View {
                     ScrollView {
                         VStack(alignment: .leading, spacing: 5) {
                             ForEach(audio.transcripts) { item in
-                                Text("\(item.channel == .me ? "Me" : "Them") #\(item.sequence): \(item.text)")
+                                Text("\(item.channel == .me ? "Me" : "Them") #\(item.sequence): \(item.text.isEmpty ? "(no speech)" : item.text)")
                                     .font(.caption).textSelection(.enabled)
                             }
                         }.frame(maxWidth: .infinity, alignment: .leading)

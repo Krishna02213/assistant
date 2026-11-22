@@ -94,6 +94,7 @@ export async function relayAudio(options: {
   store: PostgresAudioRelay; provider: AudioProvider; userId: string; sessionId: string; requestId: string;
   channel: AudioChannel; sequence: number; pcm: Buffer; authSessionId?: string;
   tokenExpiresAt: number; now: () => number; clientSignal: AbortSignal;
+  simulated?: boolean;
 }) {
   const {store,userId,sessionId,requestId,authSessionId} = options;
   const controller = new AbortController();
@@ -127,11 +128,11 @@ export async function relayAudio(options: {
     });
     const text = await Promise.race([upstream,aborted]);
     await check();
-    if (typeof text !== 'string' || !text.trim() || Buffer.byteLength(text) > audioLimits.outputBytes) throw new BillingError(413,'audio_output_limit');
+    if (typeof text !== 'string' || Buffer.byteLength(text) > audioLimits.outputBytes) throw new BillingError(413,'audio_output_limit');
     finalizing = true;
     if (!await store.finish(requestId,'completed')) throw new BillingError(409,'audio_interrupted');
     return { request_id: requestId, channel: options.channel, sequence: options.sequence, text, final: true,
-      simulated: true, format: 'pcm_s16le_16000_mono', billing: 'active_session_time' };
+      simulated: options.simulated ?? true, format: 'pcm_s16le_16000_mono', billing: 'active_session_time' };
   } catch(error) {
     const failure = error instanceof BillingError ? error : controller.signal.reason instanceof BillingError ? controller.signal.reason : new BillingError(503,'transcription_failed');
     controller.abort(failure);

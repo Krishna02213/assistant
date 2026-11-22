@@ -52,6 +52,9 @@ function json(res: ServerResponse, status: number, body: unknown) {
 
 export function createLocalServer(deps: Dependencies) {
   const mode = deps.mode ?? (deps.auth ? 'local-supabase' : 'local-fake');
+  if (deps.providerMode === 'managed' && (mode !== 'local-supabase' || !deps.auth || !deps.billing || !deps.answerRequests || !deps.audioRelay || !deps.audioProvider)) {
+    throw new Error('Managed provider access requires verified auth and metered stores.');
+  }
   const server = createServer(async (req, res) => {
     const requestId = randomUUID();
     const abort = new AbortController();
@@ -127,7 +130,7 @@ export function createLocalServer(deps: Dependencies) {
         await deps.billing?.stopCurrent(identity.userId);
         json(res, 200, { signed_out: true, scope: 'backend_session' });
       } else if (audioStatusMatch && deps.audioRelay && deps.billing) {
-        json(res,200,await deps.audioRelay.status(account.id,audioStatusMatch[1],identity.sessionId));
+        json(res,200,{...await deps.audioRelay.status(account.id,audioStatusMatch[1],identity.sessionId),simulated:deps.providerMode !== 'managed'});
       } else if (audioMatch && deps.audioRelay && deps.audioProvider && deps.billing) {
         const {pcm,sequence} = await readAudioChunk(req);
         const key = req.headers['idempotency-key'];
@@ -139,7 +142,7 @@ export function createLocalServer(deps: Dependencies) {
           typeof key === 'string' ? key : '',pcm,Number(version),identity.sessionId);
         json(res,200,await relayAudio({store:deps.audioRelay,provider:deps.audioProvider,userId:account.id,
           sessionId:audioMatch[1],requestId:claimed,channel,sequence,pcm,authSessionId:identity.sessionId,
-          tokenExpiresAt:identity.expiresAt,now:deps.now,clientSignal:abort.signal}));
+          tokenExpiresAt:identity.expiresAt,now:deps.now,clientSignal:abort.signal,simulated:deps.providerMode !== 'managed'}));
       } else if ((answerMatch || actionMatch) && deps.answerRequests && deps.billing) {
         const purpose = actionMatch?.[2] as ActionPurpose | undefined;
         const targetSession = (answerMatch ?? actionMatch)![1];
@@ -150,7 +153,7 @@ export function createLocalServer(deps: Dependencies) {
         if (typeof version !== 'string' || !/^\d{1,10}$/.test(version) || Number(version) > 2_147_483_647) throw new ApiError(400, 'invalid_session_version');
         const claimed = await deps.answerRequests.claim(account.id, targetSession, typeof key === 'string' ? key : '', question, Number(version), identity.sessionId, purpose);
         await streamMeteredAnswer({ store: deps.answerRequests,
-          provider: purpose ? actionAdapter(deps.actions!, purpose) : deps.answers, purpose, userId: account.id,
+          provider: purpose ? actionAdapter(deps.actions!, purpose) : deps.answers, purpose, simulated:deps.providerMode !== 'managed', userId: account.id,
           sessionId: targetSession, requestId: claimed, authSessionId: identity.sessionId,
           tokenExpiresAt: identity.expiresAt, now: deps.now, question, response: res, clientSignal: abort.signal });
       } else if (deps.billing && req.url?.startsWith('/v1/sessions')) {
