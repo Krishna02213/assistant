@@ -26,8 +26,9 @@ same-user token renewal and project-scoped account files. Thirty-three new auth
 checks and 323 total native checks pass. Existing local audio/capture HTTP checks
 also pass. Real Google/email delivery and actual Keychain/browser credential use
 are unverified because the owner confirmed there is no Supabase project yet.
-See MANAGED_AUTH.md. Day 1 is not yet complete: continuous capture and live provider
-connections are still outstanding.
+See MANAGED_AUTH.md. The bounded continuous capture pipeline is now also implemented and fixture-tested;
+see CONTINUOUS_AUDIO.md. Day 1 is not yet complete: real-device capture and live
+provider connections remain outstanding.
 
 ## Dependencies and accounting
 

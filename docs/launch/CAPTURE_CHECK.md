@@ -76,3 +76,11 @@ Implementation references: [Apple microphone usage description](https://develope
 [ScreenCaptureKit audio configuration](https://developer.apple.com/documentation/screencapturekit/scstreamconfiguration/capturesaudio),
 [excluding app audio](https://developer.apple.com/documentation/screencapturekit/scstreamconfiguration/excludescurrentprocessaudio),
 and [sample-rate conversion](https://developer.apple.com/documentation/technotes/tn3136-avaudioconverter-performing-sample-rate-conversions).
+
+## 2026-11-22 bounded continuous audio update
+
+The same capture panel now includes a continuous mode with ordered full-second
+frames, bounded inboxes, native pacing, coordinated heartbeat and automatic cutoff.
+It is exercised with mock/generated sources and simulated STT only. Earlier notes
+that continuous transport is wholly absent are superseded; real device, silence,
+resumable audio and provider behavior remain unverified. [Details](CONTINUOUS_AUDIO.md).

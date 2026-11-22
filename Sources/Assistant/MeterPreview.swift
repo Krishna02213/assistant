@@ -103,6 +103,13 @@ final class PreviewMeterModel: ObservableObject {
     private var generation = 0
     private var request: Task<PreviewMeterSnapshot?, Error>?
     private var heartbeat: Task<Void, Never>?
+    private var audioAdmissions = 0
+    func withAudioContext<T>(_ body: @MainActor (PreviewPersona, PreviewMeterSession) async throws -> T) async throws -> T {
+        guard let (persona, session) = activeAnswerContext else { throw ContinuousAudioError.interrupted }
+        audioAdmissions += 1
+        defer { audioAdmissions -= 1 }
+        return try await body(persona, session)
+    }
     private var receivedUptime = ProcessInfo.processInfo.systemUptime
     private let automaticHeartbeat: Bool
 
@@ -230,7 +237,11 @@ final class PreviewMeterModel: ObservableObject {
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .seconds(4)) } catch { return }
                 guard let self, self.snapshot?.session.state == .active, !self.needsRecovery else { return }
-                if !self.isBusy { await self.act(.heartbeat) }
+                while self.isBusy || self.audioAdmissions > 0 {
+                    do { try await Task.sleep(for: .milliseconds(20)) } catch { return }
+                    guard self.snapshot?.session.state == .active, !self.needsRecovery else { return }
+                }
+                await self.act(.heartbeat)
             }
         }
     }

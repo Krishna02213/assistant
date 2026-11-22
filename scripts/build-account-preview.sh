@@ -46,8 +46,8 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 <key>CFBundleIconFile</key><string>AppIcon</string>
 <key>AssistantAccountPreview</key><true/>
 <key>CFBundleURLTypes</key><array><dict><key>CFBundleURLName</key><string>Assistant Sign In</string><key>CFBundleURLSchemes</key><array><string>assistant-account-preview</string></array></dict></array>
-<key>NSMicrophoneUsageDescription</key><string>Capture a one-second microphone sample for the local audio relay check when you choose Start capture check.</string>
-<key>NSAudioCaptureUsageDescription</key><string>Capture a one-second system-audio sample for the local audio relay check when you choose Start capture check.</string>
+<key>NSMicrophoneUsageDescription</key><string>Capture microphone audio only for explicitly started local checks: one sample or up to 60 seconds continuous. Audio is not saved.</string>
+<key>NSAudioCaptureUsageDescription</key><string>Capture system audio only for explicitly started local checks: one sample or up to 60 seconds continuous. Audio is not saved.</string>
 </dict></plist>
 PLIST
 codesign --force --sign - --identifier local.assistant.accountpreview "$APP"

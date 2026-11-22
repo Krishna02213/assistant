@@ -1,5 +1,33 @@
 # Launch work progress
 
+## 2026-11-22 — Bounded continuous audio pipeline
+
+Extended the existing real-capture adapter to a reusable bounded PCM receiver and
+added a continuous mode to the same workspace panel. It waits for both sources
+before activation, keeps capture open, sends ordered one-second chunks and shows
+up to forty validated transcript entries. Output remains from the local fake STT.
+No actual microphone/system-audio source was opened during development checks.
+
+Added partial-frame assembly, two queued frames/source, <192 KB inbox bound,
+one-shot failure notification, overflow/stall cutoff, owned-context checks and a
+60-second shutdown watchdog. Native pacing accounts for readiness preroll. Audio
+admission coordinates our heartbeat so renewals wait briefly rather than race a
+POST or skip an entire interval. Failed/uncertain state ends the check; there is no
+blind chunk replay. Pause ends this beta check, requiring explicit restart; true
+audio pause/resume and production silence/device semantics are still pending.
+
+Verification: build and 200 preview checks plus all 138 original offline checks
+passed (338 total). Fifteen continuous tests cover FIFO assembly, memory bounds,
+overflow, multi-chunk output, duration cutoff, source stall and lost renewal.
+Actual Swift HTTP smoke passed paced dual sources, a verified heartbeat version
+advance and automatic cutoff/settlement. No private audio, Keychain credentials,
+Claude/STT payment call, real-device permissions or deployment occurred. Test
+sessions/services were cleaned up after checks. [Scope and limits](CONTINUOUS_AUDIO.md).
+
+Next: configuration-ready backend AI/transcription adapters and their account gates;
+then subscription sandbox and website. Missing Supabase/project/provider settings
+still block actual-service beta verification; this is not a completed beta claim.
+
 ## 2026-11-22 — Three-day beta plan and native managed-auth integration
 
 Owner approved a three-day functional beta and deferred launch. Saved Nov 22–24

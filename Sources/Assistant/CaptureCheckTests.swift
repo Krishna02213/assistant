@@ -8,7 +8,7 @@ private final class MockCaptureSource: CaptureCheckSource {
     var permissionCalls = 0, starts = 0, stops = 0
     var permission: CheckedContinuation<Void, Never>?
     var permissionObserver: CheckedContinuation<Void, Never>?
-    var box: CaptureCheckMailbox?
+    var box: (any CapturePCMReceiver)?
     func requestPermissions() async throws {
         permissionCalls += 1
         if mode == .denied { throw CaptureCheckError.permission }
@@ -16,7 +16,7 @@ private final class MockCaptureSource: CaptureCheckSource {
             await withCheckedContinuation { permission = $0; permissionObserver?.resume(); permissionObserver = nil }
         }
     }
-    func start(mailbox: CaptureCheckMailbox) async throws {
+    func start(mailbox: any CapturePCMReceiver) async throws {
         starts += 1; box = mailbox
         if mode == .failed { throw NSError(domain: "private-capture-error", code: 1) }
         mailbox.append(Data(repeating: 1, count: 64_000), channel: .me)

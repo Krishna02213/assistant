@@ -16,7 +16,7 @@ enum CaptureCheckError: LocalizedError {
 }
 
 // Audio callback threads only append into a fixed-size mailbox. No per-packet Tasks.
-final class CaptureCheckMailbox: @unchecked Sendable {
+final class CaptureCheckMailbox: CapturePCMReceiver, @unchecked Sendable {
     private let lock = NSLock()
     private var frames: [PreviewAudioChannel: Data] = [:]
     private var closed = false
@@ -45,7 +45,7 @@ final class CaptureCheckMailbox: @unchecked Sendable {
 @MainActor
 protocol CaptureCheckSource: AnyObject {
     func requestPermissions() async throws
-    func start(mailbox: CaptureCheckMailbox) async throws
+    func start(mailbox: any CapturePCMReceiver) async throws
     func finish() async throws
     func stop()
 }
@@ -63,7 +63,7 @@ final class NativeCaptureCheckSource: CaptureCheckSource {
         if !CGPreflightScreenCaptureAccess() { _ = CGRequestScreenCaptureAccess() }
         guard CGPreflightScreenCaptureAccess() else { throw CaptureCheckError.permission }
     }
-    func start(mailbox: CaptureCheckMailbox) async throws {
+    func start(mailbox: any CapturePCMReceiver) async throws {
         stop()
         let current = generation
         do {
@@ -106,10 +106,10 @@ final class NativeCaptureCheckSource: CaptureCheckSource {
 
 private final class CaptureCheckOutput: NSObject, SCStreamOutput, SCStreamDelegate {
     let queue = DispatchQueue(label: "assistant.preview.capture-check")
-    private let mailbox: CaptureCheckMailbox
+    private let mailbox: any CapturePCMReceiver
     private var converter: AVAudioConverter?
     private var sourceFormat: AVAudioFormat?
-    init(mailbox: CaptureCheckMailbox) { self.mailbox = mailbox }
+    init(mailbox: any CapturePCMReceiver) { self.mailbox = mailbox }
     func stream(_ stream: SCStream, didStopWithError error: Error) { mailbox.fail() }
     func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
         guard type == .audio, sampleBuffer.isValid else { return }
@@ -138,19 +138,22 @@ final class CaptureCheckModel: ObservableObject {
     private let service: (any PreviewAudioService)?
     private let factory: @MainActor () -> any CaptureCheckSource
     private var source: (any CaptureCheckSource)?
-    private var mailbox: CaptureCheckMailbox?
+    private var mailbox: (any CapturePCMReceiver)?
     private var operation: Task<Void, Never>?
     private var generation = 0
     private var ownedSession: String?
     private var finishing = false
     private var preparing = false
     private let readinessTimeout: Duration
-    init(meter: PreviewMeterModel, service: (any PreviewAudioService)?, readinessTimeout: Duration = .seconds(5),
+    private let continuousDuration: Duration
+    private let stallTimeout: Duration
+    init(meter: PreviewMeterModel, service: (any PreviewAudioService)?, readinessTimeout: Duration = .seconds(5), continuousDuration: Duration = .seconds(60), stallTimeout: Duration = .seconds(3),
          factory: (@MainActor () -> any CaptureCheckSource)? = nil) {
         self.meter = meter; self.service = service; self.factory = factory ?? { NativeCaptureCheckSource() }; self.readinessTimeout = readinessTimeout
+        self.continuousDuration = continuousDuration; self.stallTimeout = stallTimeout
     }
     @discardableResult
-    func start() -> Task<Void, Never> {
+    func start(continuous: Bool = false) -> Task<Void, Never> {
         guard !isRunning else { return Task {} }
         generation += 1; let current = generation
         isRunning = true; message = "Waiting for audio permissions…"; transcripts = []
@@ -172,7 +175,16 @@ final class CaptureCheckModel: ObservableObject {
                 guard generation == current else { return }
                 try Task.checkCancellation()
                 guard !meter.isBusy, meter.snapshot?.session.state.isOpen != true else { throw CaptureCheckError.busy }
-                let box = CaptureCheckMailbox(); mailbox = box
+                let single = CaptureCheckMailbox()
+                let streamBox = ContinuousCaptureInbox(onFailure: { [weak self] in
+                    Task { @MainActor in
+                        guard let self, self.generation == current, !self.finishing else { return }
+                        self.cancel()
+                        self.message = "Audio source or buffer failed. Capture stopped; session cleanup requested."
+                    }
+                })
+                let box: any CapturePCMReceiver = continuous ? streamBox : single
+                mailbox = box
                 message = "Preparing both audio sources; active billing has not started…"
                 // Preparation is free. Both full source samples must exist before activation.
                 var preparationFailure: Error?
@@ -192,10 +204,10 @@ final class CaptureCheckModel: ObservableObject {
                         try Task.checkCancellation()
                         guard current == self.generation else { throw CancellationError() }
                         guard ContinuousClock.now < deadline else { throw CaptureCheckError.timeout }
-                        if let value = try box.takeIfReady() { pair = value; break }
+                        if let value = try (continuous ? streamBox.takeIfReady() : single.takeIfReady()) { pair = value; break }
                         try await Task.sleep(for: .milliseconds(20))
                     }
-                    try await capture.finish()
+                    if !continuous { try await capture.finish() }
                     guard ContinuousClock.now < deadline else { throw CaptureCheckError.timeout }
                     } catch { preparationFailure = error; throw error }
                 })
@@ -203,11 +215,35 @@ final class CaptureCheckModel: ObservableObject {
                 guard current == generation else { return }
                 guard let (persona, session) = meter.activeAnswerContext, session.id == ownedSession,
                       let me = pair[.me], let them = pair[.them] else { throw (preparationFailure as? CaptureCheckError) ?? CaptureCheckError.unavailable }
-                message = "Sending one-second samples to the local simulated relay…"
+                message = continuous ? "Continuous capture active; transcription is simulated (60-second beta limit)." : "Sending one-second samples to the local simulated relay…"
                 let status = try await service.audioStatus(persona, session: session).validated()
                 guard status.channels.allSatisfy({ !$0.running }), current == generation else { throw CaptureCheckError.unavailable }
                 let mineSequence = status.channels.first { $0.channel == .me }!.next_sequence
                 let theirsSequence = status.channels.first { $0.channel == .them }!.next_sequence
+                if continuous {
+                    let initial = pair; pair = [:]
+                    let end = ContinuousClock.now.advanced(by: continuousDuration)
+                    let durationWatchdog = Task { [weak self] in
+                        guard let self else { return }
+                        do { try await Task.sleep(for: self.continuousDuration) } catch { return }
+                        guard self.generation == current, !self.finishing else { return }
+                        self.cancel()
+                        self.message = "Continuous beta duration limit reached. Capture stopped; session cleanup requested."
+                    }
+                    defer { durationWatchdog.cancel() }
+                    async let mine = relayContinuously(.me, initial: initial[.me]!, sequence: mineSequence, inbox: streamBox,
+                        owner: persona.rawValue, sessionID: session.id, current: current, end: end, service: service)
+                    async let theirs = relayContinuously(.them, initial: initial[.them]!, sequence: theirsSequence, inbox: streamBox,
+                        owner: persona.rawValue, sessionID: session.id, current: current, end: end, service: service)
+                    _ = try await (mine, theirs)
+                    guard current == generation else { return }
+                    finishing = true; streamBox.clear()
+                    try await capture.finish()
+                    await meter.act(.stop)
+                    guard current == generation else { return }
+                    message = meter.snapshot?.session.state == .stopped ? "Continuous beta audio finished; capture and timer stopped." : "Audio finished; recover unconfirmed session stop."
+                    return
+                }
                 async let mine = service.sendAudio(persona, session: session, channel: .me, sequence: mineSequence, pcm: me, key: UUID().uuidString)
                 async let theirs = service.sendAudio(persona, session: session, channel: .them, sequence: theirsSequence, pcm: them, key: UUID().uuidString)
                 let results = try await (mine, theirs)
@@ -223,10 +259,46 @@ final class CaptureCheckModel: ObservableObject {
                 source?.stop(); mailbox?.clear(); finishing = true
                 if let ownedSession, meter.snapshot?.session.id == ownedSession, meter.snapshot?.session.state.isOpen == true { await meter.act(.stop) }
                 guard generation == current else { return }
-                message = (error as? CaptureCheckError)?.localizedDescription ?? CaptureCheckError.unavailable.localizedDescription
+                message = (error as? CaptureCheckError)?.localizedDescription ?? (error as? ContinuousAudioError)?.localizedDescription ?? CaptureCheckError.unavailable.localizedDescription
             }
         }
         operation = job; return job
+    }
+    private func relayContinuously(_ channel: PreviewAudioChannel, initial: Data, sequence: Int,
+        inbox: ContinuousCaptureInbox, owner: String, sessionID: String, current: Int,
+        end: ContinuousClock.Instant, service: any PreviewAudioService) async throws {
+        var pending: Data? = initial
+        var next = sequence
+        var lastFrame = ContinuousClock.now
+        while ContinuousClock.now < end {
+            try Task.checkCancellation()
+            guard generation == current else { throw CancellationError() }
+            if pending == nil { pending = try inbox.take(channel) }
+            guard let frame = pending else {
+                if ContinuousClock.now - lastFrame > stallTimeout { throw ContinuousAudioError.stalled }
+                try await Task.sleep(for: .milliseconds(20)); continue
+            }
+            // Wait for a pending heartbeat, but never keep recording indefinitely.
+            if meter.isBusy && !meter.needsRecovery {
+                if ContinuousClock.now - lastFrame > stallTimeout { throw ContinuousAudioError.interrupted }
+                try await Task.sleep(for: .milliseconds(20)); continue
+            }
+            // These are full one-second frames in a newly owned audio session.
+            // Readiness preroll/chunk jitter must not outrun server active time.
+            if meter.estimatedActiveMilliseconds() < next * 1000 {
+                if meter.needsRecovery { throw ContinuousAudioError.interrupted }
+                try await Task.sleep(for: .milliseconds(20)); continue
+            }
+            let value = try await meter.withAudioContext { persona, session in
+                guard persona.rawValue == owner, session.id == sessionID else { throw ContinuousAudioError.interrupted }
+                return try await service.sendAudio(persona, session: session, channel: channel,
+                    sequence: next, pcm: frame, key: UUID().uuidString)
+            }
+            guard generation == current else { throw CancellationError() }
+            transcripts.append(try value.validated(channel: channel, sequence: next))
+            transcripts = Array(transcripts.suffix(40))
+            pending = nil; next += 1; lastFrame = .now
+        }
     }
     func meterBecameInactive() { if isRunning && !finishing && !(preparing && meter.needsRecovery) { cancel() } }
     func cancel(clear: Bool = false) {

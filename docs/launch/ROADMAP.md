@@ -192,3 +192,11 @@ samples to the local simulated relay and auto-stops. Earlier statements that all
 native audio paths are generated-only now apply to the fixture controls, not this
 new opt-in action. Real-device behavior has not been exercised; continuous capture
 and real STT remain pending. [Scope and verification](CAPTURE_CHECK.md).
+
+## 2026-11-22 bounded continuous audio update
+
+The same capture panel now includes a continuous mode with ordered full-second
+frames, bounded inboxes, native pacing, coordinated heartbeat and automatic cutoff.
+It is exercised with mock/generated sources and simulated STT only. Earlier notes
+that continuous transport is wholly absent are superseded; real device, silence,
+resumable audio and provider behavior remain unverified. [Details](CONTINUOUS_AUDIO.md).
