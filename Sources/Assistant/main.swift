@@ -21,7 +21,8 @@ if arguments.contains("--account-selftest") || arguments.contains("--account-smo
             let actions = await ActionPreviewTests.run()
             let audio = await AudioPreviewTests.run()
             let capture = await CaptureCheckTests.run()
-            code = max(capture, max(audio, max(actions, max(files, max(account, max(meter, answer))))))
+            let auth = await ManagedAuthTests.run()
+            code = max(auth, max(capture, max(audio, max(actions, max(files, max(account, max(meter, answer)))))))
         }
         exit(code)
     }
@@ -36,13 +37,21 @@ if arguments.contains("--selftest") {
 if arguments.contains("--account-preview") || Bundle.main.object(forInfoDictionaryKey: "AssistantAccountPreview") as? Bool == true {
     MainActor.assumeIsolated {
         do {
-            let service = try PreviewBackendClient(endpoint: ProcessInfo.processInfo.environment["ASSISTANT_PREVIEW_BACKEND_URL"] ?? "http://127.0.0.1:8787")
-            let delegate = AccountPreviewDelegate(model: AccountPreviewModel(service: service, files: .localPreview()))
+            let environment = ProcessInfo.processInfo.environment
+            let configuration = try ManagedAuthConfiguration.environment(environment)
+            let endpoint = environment["ASSISTANT_PREVIEW_BACKEND_URL"] ?? "http://127.0.0.1:8787"
+            let service = try PreviewBackendClient(endpoint: endpoint, managed: configuration != nil)
+            let model = AccountPreviewModel(service: service, files: .localPreview())
+            let auth = configuration.map { config in
+                ManagedAuthController(configuration: config, service: SupabaseManagedAuth(configuration: config),
+                    vault: ManagedKeychainStore(configuration: config, backend: endpoint), account: model)
+            }
+            let delegate = AccountPreviewDelegate(model: model, managedAuth: auth)
             let app = NSApplication.shared
             app.delegate = delegate
             withExtendedLifetime(delegate) { app.run() }
         } catch {
-            print("Account preview requires a valid local backend URL.")
+            print("Account preview requires valid local backend and public authentication configuration.")
             exit(1)
         }
     }

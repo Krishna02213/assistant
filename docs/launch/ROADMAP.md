@@ -1,5 +1,14 @@
 # Incremental execution roadmap
 
+## Current target: three-day functional beta, public launch deferred
+
+Owner approved the three-day beta plan on 2026-11-22 and excluded public launch.
+The owner also confirmed there is still no Supabase project; build configuration-
+ready integration. [Nov 22–24 execution checklist](THREE_DAY_BETA.md). Native
+managed auth is now implemented/tested offline, but live login, continuous capture,
+real AI/transcription, checkout and the website remain incomplete. The Claude-call
+restriction remains active. Historical launch schedules below are not current.
+
 Additional 2026-11-18 milestone: the Mac preview now consumes persistent test
 minutes through start/pause/resume/stop, renews leases and recovers old sessions
 without silently resuming. Backend command versions reject delayed actions.
@@ -12,7 +21,7 @@ implemented and tested locally, including one-time invoice-source grants and tim
 leases. [Scope and setup](CREDIT_SESSIONS.md). Subscription checkout/renewals,
 native timer integration and actual provider usage are not connected yet.
 
-## Current target: ten working days, app plus download website
+## Historical target: ten working days (superseded on 2026-11-22)
 
 Agreed after the original milestone breakdown. These are delivery targets, subject
 to external account setup and passing release checks; no work is auto-scheduled.

@@ -94,6 +94,10 @@ final class PreviewMeterModel: ObservableObject {
     @Published private(set) var message: String?
     @Published private(set) var isEnabled = false
     var onInactive: (() -> Void)?
+    func renewIdentity(_ value: PreviewPersona) {
+        guard persona?.storageKey == value.storageKey else { return }
+        persona = value
+    }
     private let service: (any PreviewMeterService)?
     private var persona: PreviewPersona?
     private var generation = 0

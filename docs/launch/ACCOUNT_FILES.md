@@ -53,3 +53,11 @@ all six purposes. This supersedes earlier notes that the action routes have no
 native consumer. Automatic detection/capture/audio and live AI remain pending.
 Optional local history includes completed Answer/Draft/Summary/Screen text outputs
 with purpose; utility results are not persisted. [Details](NATIVE_AI_ACTIONS.md).
+
+## 2026-11-22 native managed-auth update
+
+The Mac account screen now has configuration-ready Google PKCE/email OTP, scoped
+Keychain credentials, rotation/revocation and project-scoped account files. This
+supersedes earlier statements that no native auth integration exists. No project
+is configured and live login has not run; managed AI/payment remain disabled.
+[Setup, verification and limits](MANAGED_AUTH.md).

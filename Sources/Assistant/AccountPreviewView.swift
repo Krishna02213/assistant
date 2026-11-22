@@ -6,6 +6,7 @@ struct AccountPreviewView: View {
     @ObservedObject var model: AccountPreviewModel
     @State private var persona: PreviewPersona = .alice
     var openWorkspace: () -> Void = {}
+    var managedAuth: ManagedAuthController? = nil
 
     var body: some View {
         ScrollView {
@@ -17,19 +18,23 @@ struct AccountPreviewView: View {
                     Text("Account preview").foregroundStyle(.secondary)
                 }
                 Spacer()
-                Text("LOCAL ONLY").font(.caption.weight(.semibold)).padding(8)
+                Text(managedAuth == nil ? "LOCAL ONLY" : "DEV BACKEND").font(.caption.weight(.semibold)).padding(8)
                     .background(.teal.opacity(0.12), in: Capsule())
             }
-            Text("Explore the account experience with sample data. No real sign-in, payment or AI calls happen here.")
+            Text(managedAuth == nil ? "Explore the account experience with sample data. No real sign-in, payment or AI calls happen here." : "Managed sign-in is configured. Account verification uses the local backend. Payments and AI are not enabled.")
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             if let snapshot = model.snapshot {
                 VStack(alignment: .leading, spacing: 14) {
-                    Label("Signed in to a sample account", systemImage: "person.crop.circle.badge.checkmark")
+                    Label(managedAuth == nil ? "Signed in to a sample account" : "Signed in to your account", systemImage: "person.crop.circle.badge.checkmark")
                         .font(.headline)
                     Text(snapshot.account.email).textSelection(.enabled)
                     Divider()
                     PreviewAccountDataView(data: model.accountData)
-                    PreviewMeterPanel(meter: model.meter, account: snapshot)
+                    if managedAuth == nil { PreviewMeterPanel(meter: model.meter, account: snapshot) }
+                    else {
+                        Text("Available time: \(snapshot.wallet.formattedBalance)").font(.title2)
+                        Text("Managed AI and purchases are not configured yet.").font(.caption).foregroundStyle(.secondary)
+                    }
                     if snapshot.meteringAvailable {
                         Button("Open assistant workspace", action: openWorkspace)
                             .buttonStyle(.borderedProminent).tint(.teal)
@@ -38,10 +43,12 @@ struct AccountPreviewView: View {
                     HStack {
                         Button("Refresh balance") { Task { await model.refresh() } }.disabled(model.isBusy)
                         Spacer()
-                        Button("Sign out", role: .destructive) { Task { await model.logout() } }
+                        Button("Sign out", role: .destructive) { Task { if let managedAuth { await managedAuth.logout() } else { await model.logout() } } }
                     }
                 }
                 .padding(20).background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 14))
+            } else if let managedAuth {
+                ManagedAuthPanel(auth: managedAuth)
             } else {
                 VStack(alignment: .leading, spacing: 12) {
                     Text("Sign in to Assistant").font(.title2.weight(.semibold))
@@ -81,12 +88,13 @@ struct AccountPreviewView: View {
 @MainActor
 final class AccountPreviewDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private let model: AccountPreviewModel
+    private let managedAuth: ManagedAuthController?
     private var window: NSWindow?
     private var terminating = false
     private var overlay: MeteredOverlayController?
     private var accountObserver: AnyCancellable?
 
-    init(model: AccountPreviewModel) { self.model = model }
+    init(model: AccountPreviewModel, managedAuth: ManagedAuthController? = nil) { self.model = model; self.managedAuth = managedAuth }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
@@ -116,12 +124,12 @@ final class AccountPreviewDelegate: NSObject, NSApplicationDelegate, NSWindowDel
             if value == nil { workspace?.dismissForAccountChange() }
         }
         panel.contentView = NSHostingView(rootView: AccountPreviewView(model: model,
-            openWorkspace: { [weak workspace] in workspace?.show() }))
+            openWorkspace: { [weak workspace] in workspace?.show() }, managedAuth: managedAuth))
         panel.center()
         panel.makeKeyAndOrderFront(nil)
         window = panel
         NSApp.activate(ignoringOtherApps: true)
-        if let raw = ProcessInfo.processInfo.environment["ASSISTANT_PREVIEW_AUTOSIGNIN"], let persona = PreviewPersona(rawValue: raw) {
+        if managedAuth == nil, let raw = ProcessInfo.processInfo.environment["ASSISTANT_PREVIEW_AUTOSIGNIN"], let persona = PreviewPersona(rawValue: raw) {
             Task { await model.signIn(persona) }
         }
     }
@@ -137,7 +145,7 @@ final class AccountPreviewDelegate: NSObject, NSApplicationDelegate, NSWindowDel
         guard !terminating else { return .terminateLater }
         terminating = true
         overlay?.dismissForAccountChange()
-        Task { await model.logout(); NSApp.reply(toApplicationShouldTerminate: true) }
+        Task { if let managedAuth { await managedAuth.closeApp() } else { await model.logout() }; NSApp.reply(toApplicationShouldTerminate: true) }
         return .terminateLater
     }
 

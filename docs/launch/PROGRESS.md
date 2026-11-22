@@ -1,5 +1,33 @@
 # Launch work progress
 
+## 2026-11-22 — Three-day beta plan and native managed-auth integration
+
+Owner approved a three-day functional beta and deferred launch. Saved Nov 22–24
+scope/checkpoints in THREE_DAY_BETA.md. Owner confirmed there is no Supabase
+project and chose configuration-ready work. Prioritized the account prerequisite;
+continuous audio remains the next core integration rather than marking Day 1 done.
+
+Connected managed Google PKCE/email OTP to the existing account screen and
+backend bootstrap using public configuration. Added strict mode separation,
+S256/state callback checks, scoped Keychain storage, refresh rotation/scheduling,
+in-place same-user identity renewal, backend/provider signout, expired saved
+revocation and cancellation cleanup. Project-scoped account files and failed
+Keychain/provider paths cannot restore a different/fixture account. Original API
+keys/files are untouched. Managed AI/payment services remain disabled.
+
+Verification: build, 185 preview checks (33 new auth) and 138 original checks passed
+(323 total). Auth coverage includes provider HTTP request contracts using intercepted
+requests, mocked browser/vault, tampered callback rejection, credential refresh,
+profile preservation, cleanup and mode separation. Existing local native audio and
+capture-fixture HTTP smokes passed. Visible managed UI was inspected with public
+placeholder configuration only; no controls were invoked. No project, Google/email
+session, Keychain credential write, Claude/STT/payment call or launch occurred.
+Local services were stopped after checks. [Managed setup and limits](MANAGED_AUTH.md).
+
+Next: continuous dual-source audio plus configuration-ready real provider adapters;
+then bundled subscription sandbox, website and final beta workflow verification.
+Live service completeness remains dependent on actual configuration/authorization.
+
 ## 2026-11-21 — Explicit real-capture check and permission preparation
 
 Added a bounded, opt-in one-second microphone/system-audio capture path to the

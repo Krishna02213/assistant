@@ -1,16 +1,32 @@
 import Combine
 import Foundation
 
-enum PreviewPersona: String, CaseIterable, Identifiable {
-    case alice, bob, disabled
+struct PreviewPersona: RawRepresentable, CaseIterable, Identifiable, Hashable {
+    let rawValue: String
+    private let accessToken: String
+    private let project: String?
+    static let alice = PreviewPersona(fixture: "alice")
+    static let bob = PreviewPersona(fixture: "bob")
+    static let disabled = PreviewPersona(fixture: "disabled")
+    static let allCases: [PreviewPersona] = [.alice, .bob, .disabled]
+    private init(fixture: String) { rawValue = fixture; accessToken = "local-" + fixture; project = nil }
+    init?(rawValue: String) {
+        guard let value = Self.allCases.first(where: { $0.rawValue == rawValue }) else { return nil }
+        self = value
+    }
+    init(managedID: String, token: String, project: String) throws {
+        guard UUID(uuidString: managedID) != nil, token.count <= 8192,
+              token.range(of: #"^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$"#, options: .regularExpression) != nil,
+              !project.isEmpty else { throw ManagedAuthError.invalid }
+        rawValue = managedID.lowercased(); accessToken = token; self.project = project
+    }
     var id: String { rawValue }
-    var token: String { "local-\(rawValue)" }
+    var token: String { accessToken }
+    var isManaged: Bool { project != nil }
+    var storageKey: String { project.map { $0 + "|" + rawValue } ?? rawValue }
     var title: String {
-        switch self {
-        case .alice: return "Alice · sample balance"
-        case .bob: return "Bob · empty wallet"
-        case .disabled: return "Disabled account · error check"
-        }
+        if isManaged { return "Signed-in account" }
+        return rawValue == "alice" ? "Alice · sample balance" : rawValue == "bob" ? "Bob · empty wallet" : "Disabled account · error check"
     }
 }
 
@@ -67,6 +83,7 @@ private final class PreviewRedirectBlocker: NSObject, URLSessionTaskDelegate {
 final class PreviewBackendClient: PreviewAccountService, PreviewAnswerService {
     private let baseURL: URL
     private let session: URLSession
+    let managedMode: Bool
 
     static func validate(_ value: String) throws -> URL {
         guard let parts = URLComponents(string: value), parts.scheme == "http", parts.host == "127.0.0.1",
@@ -76,8 +93,9 @@ final class PreviewBackendClient: PreviewAccountService, PreviewAnswerService {
         return url
     }
 
-    init(endpoint: String = "http://127.0.0.1:8787", configuration: URLSessionConfiguration = .ephemeral) throws {
+    init(endpoint: String = "http://127.0.0.1:8787", configuration: URLSessionConfiguration = .ephemeral, managed: Bool = false) throws {
         baseURL = try Self.validate(endpoint)
+        managedMode = managed
         configuration.urlCache = nil
         configuration.httpCookieStorage = nil
         configuration.urlCredentialStorage = nil
@@ -90,6 +108,7 @@ final class PreviewBackendClient: PreviewAccountService, PreviewAnswerService {
     deinit { session.invalidateAndCancel() }
 
     func request<T: Decodable>(_ path: String, persona: PreviewPersona, method: String = "GET", key: String? = nil, version: Int? = nil) async throws -> T {
+        guard persona.isManaged == managedMode else { throw PreviewAccountError.response }
         var request = URLRequest(url: baseURL.appendingPathComponent(path))
         request.httpMethod = method
         request.setValue("Bearer \(persona.token)", forHTTPHeaderField: "Authorization")
@@ -118,13 +137,19 @@ final class PreviewBackendClient: PreviewAccountService, PreviewAnswerService {
             let mode: String
             let capabilities: Capabilities
         }
+        guard persona.isManaged == managedMode else { throw PreviewAccountError.response }
+        if managedMode {
+            struct Bootstrap: Decodable { let account: PreviewAccount; let mode: String }
+            let value: Bootstrap = try await request("v1/auth/bootstrap", persona: persona, method: "POST")
+            guard value.mode == "local-supabase", value.account.id == persona.rawValue else { throw PreviewAccountError.response }
+        }
         let me: Me = try await request("v1/me", persona: persona)
-        guard ["local-fake", "local-ledger"].contains(me.mode), !me.capabilities.paid_sessions,
+        guard (managedMode ? me.mode == "local-supabase" : ["local-fake", "local-ledger"].contains(me.mode)), !me.capabilities.paid_sessions,
               me.account.id == persona.rawValue, me.account.status == "active",
               ["customer", "admin"].contains(me.account.role) else { throw PreviewAccountError.response }
         try Task.checkCancellation()
         let wallet: PreviewWallet = try await request("v1/wallet", persona: persona)
-        guard wallet.simulated, wallet.available_seconds >= 0, wallet.reserved_seconds >= 0 else {
+        guard wallet.simulated == !managedMode, wallet.available_seconds >= 0, wallet.reserved_seconds >= 0 else {
             throw PreviewAccountError.response
         }
         return PreviewAccountSnapshot(account: me.account, wallet: wallet, meteringAvailable: me.mode == "local-ledger")
@@ -141,7 +166,7 @@ final class PreviewBackendClient: PreviewAccountService, PreviewAnswerService {
             let operation = Task { @MainActor in
                 do {
                     guard UUID(uuidString: meter.id) != nil, meter.user_id == persona.rawValue,
-                          meter.state == .active else { throw PreviewAnswerError.inactive }
+                          meter.state == .active, persona.isManaged == self.managedMode else { throw PreviewAnswerError.inactive }
                     var request = URLRequest(url: baseURL.appendingPathComponent(purpose.path(sessionID: meter.id)))
                     request.httpMethod = "POST"
                     request.setValue("Bearer \(persona.token)", forHTTPHeaderField: "Authorization")
@@ -174,14 +199,14 @@ final class PreviewBackendClient: PreviewAccountService, PreviewAnswerService {
 
 extension PreviewBackendClient: PreviewAudioService {
     func audioStatus(_ persona: PreviewPersona, session meter: PreviewMeterSession) async throws -> PreviewAudioStatus {
-        guard UUID(uuidString: meter.id) != nil, meter.user_id == persona.rawValue, meter.state == .active else { throw PreviewAudioError.inactive }
+        guard UUID(uuidString: meter.id) != nil, meter.user_id == persona.rawValue, meter.state == .active, persona.isManaged == managedMode else { throw PreviewAudioError.inactive }
         let value: PreviewAudioStatus = try await request("v1/sessions/\(meter.id)/audio", persona: persona)
         return try value.validated()
     }
 
     func sendAudio(_ persona: PreviewPersona, session meter: PreviewMeterSession, channel: PreviewAudioChannel,
                    sequence: Int, pcm: Data, key: String) async throws -> PreviewAudioTranscript {
-        guard UUID(uuidString: meter.id) != nil, meter.user_id == persona.rawValue, meter.state == .active else { throw PreviewAudioError.inactive }
+        guard UUID(uuidString: meter.id) != nil, meter.user_id == persona.rawValue, meter.state == .active, persona.isManaged == managedMode else { throw PreviewAudioError.inactive }
         guard (0...9_999_999).contains(sequence), (2...32_000).contains(pcm.count), pcm.count % 2 == 0 else { throw PreviewAudioError.invalid }
         var request = URLRequest(url: baseURL.appendingPathComponent("v1/sessions/\(meter.id)/audio/\(channel.rawValue)"))
         request.httpMethod = "POST"; request.httpBody = pcm
@@ -262,7 +287,7 @@ final class AccountPreviewModel: ObservableObject {
             guard generation == current else { return }
             snapshot = value
             persona = selected
-            answers.restore(accountData.attach(value.account.id))
+            answers.restore(accountData.attach(selected.storageKey))
             await meter.attach(selected, enabled: value.meteringAvailable)
         } catch {
             guard generation == current else { return }
@@ -287,7 +312,29 @@ final class AccountPreviewModel: ObservableObject {
         }
     }
 
-    func logout() async {
+    func adoptManagedIdentity(_ selected: PreviewPersona) async {
+        guard selected.isManaged, persona?.storageKey == selected.storageKey, snapshot != nil else {
+            await signIn(selected); return
+        }
+        let current = generation
+        isBusy = true
+        defer { if current == generation { isBusy = false } }
+        do {
+            let value = try await service.load(selected)
+            guard current == generation else { return }
+            guard value.account.id == selected.rawValue else { throw PreviewAccountError.response }
+            persona = selected; snapshot = value; message = nil
+            meter.renewIdentity(selected)
+        } catch {
+            guard current == generation else { return }
+            // Failure must not leave an old credential appearing refreshed.
+            _ = await logout(revoke:false)
+        }
+    }
+
+    @discardableResult
+    func logout(revoke: Bool = true) async -> Bool {
+        let previous = persona
         answers.clear(notify: false)
         audio.stop(clear: true)
         captureCheck.cancel(clear: true)
@@ -300,10 +347,24 @@ final class AccountPreviewModel: ObservableObject {
         message = nil
         isBusy = false
         let current = generation
-        let confirmed = await meter.detach()
+        var confirmed = await meter.detach()
+        if revoke, let previous, previous.isManaged {
+            let revoked = await revokeManagedIdentity(previous)
+            confirmed = confirmed && revoked
+        }
         if generation == current && !confirmed {
             message = "Signed out locally. Session stop was not confirmed. Recover it on your next sign-in."
         }
-        // Fixture tokens are constants. Opted-in files remain scoped on disk; memory is cleared.
+        // Opted-in files remain scoped on disk; identity and display memory are cleared.
+        return confirmed
+    }
+
+    func revokeManagedIdentity(_ identity: PreviewPersona) async -> Bool {
+        guard identity.isManaged, let client = service as? PreviewBackendClient else { return false }
+        do {
+            struct SignedOut: Decodable { let signed_out: Bool }
+            let result: SignedOut = try await client.request("v1/auth/logout", persona:identity,method:"POST")
+            return result.signed_out
+        } catch { return false }
     }
 }

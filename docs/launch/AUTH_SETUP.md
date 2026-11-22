@@ -86,3 +86,11 @@ References used for implementation:
 - [Provider user verification](https://supabase.com/docs/reference/javascript/auth-getuser)
 - [Signout and access-token expiry](https://supabase.com/docs/reference/javascript/auth-signout)
 - [jose verification API](https://github.com/panva/jose/blob/main/docs/jwt/verify/functions/jwtVerify.md)
+
+## 2026-11-22 native managed-auth update
+
+The Mac account screen now has configuration-ready Google PKCE/email OTP, scoped
+Keychain credentials, rotation/revocation and project-scoped account files. This
+supersedes earlier statements that no native auth integration exists. No project
+is configured and live login has not run; managed AI/payment remain disabled.
+[Setup, verification and limits](MANAGED_AUTH.md).
