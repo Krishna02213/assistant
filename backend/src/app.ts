@@ -10,6 +10,7 @@ import { actionAdapter } from './ai-actions.ts';
 import type { ActionPurpose } from './ai-actions.ts';
 import { readAudioChunk, relayAudio } from './audio-relay.ts';
 import type { AudioChannel } from './audio-relay.ts';
+import { PaymentError } from './razorpay.ts';
 
 class ApiError extends Error {
   status: number;
@@ -55,6 +56,7 @@ export function createLocalServer(deps: Dependencies) {
   if (deps.providerMode === 'managed' && (mode !== 'local-supabase' || !deps.auth || !deps.billing || !deps.answerRequests || !deps.audioRelay || !deps.audioProvider)) {
     throw new Error('Managed provider access requires verified auth and metered stores.');
   }
+  if(deps.subscriptions&&(mode!=='local-supabase'||!deps.auth||!deps.billing))throw new Error('Subscription checkout requires verified auth and a persistent ledger.');
   const meterResponse = <T extends {simulated_services:boolean}>(value:T) =>
     ({...value, simulated_services:deps.providerMode !== 'managed'});
   const server = createServer(async (req, res) => {
@@ -75,6 +77,14 @@ export function createLocalServer(deps: Dependencies) {
         json(res, 200, { status: 'ok', mode, persistence: deps.auth || deps.billing ? 'postgres' : 'memory', billing_enabled: false });
         return;
       }
+      if(req.url==='/v1/payments/webhook'&&deps.subscriptions){
+        if(req.method!=='POST')throw new ApiError(405,'method_not_allowed');
+        if(req.headers['content-type']?.split(';')[0].trim().toLowerCase()!=='application/json')throw new ApiError(415,'unsupported_media_type');
+        const chunks:Buffer[]=[];let size=0;
+        for await(const chunk of req){size+=chunk.length;if(size>262_144)throw new ApiError(413,'payload_too_large');chunks.push(chunk);}
+        json(res,200,await deps.subscriptions.webhook(Buffer.concat(chunks),req.headers['x-razorpay-signature'],req.headers['x-razorpay-event-id']));
+        return;
+      }
       const routes = new Map([
         ['/v1/me', 'GET'], ['/v1/wallet', 'GET'],
       ]);
@@ -82,6 +92,7 @@ export function createLocalServer(deps: Dependencies) {
         routes.set('/v1/auth/bootstrap', 'POST');
         routes.set('/v1/auth/logout', 'POST');
       } else if (!deps.billing) { routes.set('/dev/answers', 'POST'); }
+      if(deps.subscriptions){routes.set('/v1/subscription','GET');routes.set('/v1/subscription/checkout','POST');}
       const sessionMatch = /^\/v1\/sessions\/([0-9a-f-]{36})(?:\/(activate|heartbeat|pause|resume|stop))?$/.exec(req.url ?? '');
       const answerMatch = /^\/v1\/sessions\/([0-9a-f-]{36})\/answers$/.exec(req.url ?? '');
       const actionMatch = /^\/v1\/sessions\/([0-9a-f-]{36})\/actions\/(classify|draft|prewarm|summary|screen)$/.exec(req.url ?? '');
@@ -131,6 +142,12 @@ export function createLocalServer(deps: Dependencies) {
         await deps.auth.revokeSession(identity.userId, identity.sessionId);
         await deps.billing?.stopCurrent(identity.userId);
         json(res, 200, { signed_out: true, scope: 'backend_session' });
+      } else if(req.url==='/v1/subscription'&&deps.subscriptions){
+        json(res,200,await deps.subscriptions.current(account.id));
+      } else if(req.url==='/v1/subscription/checkout'&&deps.subscriptions){
+        if(req.headers['transfer-encoding']||Number(req.headers['content-length']??0)>0)throw new ApiError(400,'body_not_allowed');
+        const key=req.headers['idempotency-key'];
+        json(res,200,await deps.subscriptions.checkout(account.id,typeof key==='string'?key:'',identity.sessionId));
       } else if (audioStatusMatch && deps.audioRelay && deps.billing) {
         json(res,200,{...await deps.audioRelay.status(account.id,audioStatusMatch[1],identity.sessionId),simulated:deps.providerMode !== 'managed'});
       } else if (audioMatch && deps.audioRelay && deps.audioProvider && deps.billing) {
@@ -182,7 +199,8 @@ export function createLocalServer(deps: Dependencies) {
         }
       } else if (req.url === '/v1/me') {
         json(res, 200, { account, mode, capabilities: { paid_sessions: false, demo_answers: !deps.auth && !deps.billing,
-          ...(deps.providerMode === 'managed' ? {managed_ai:true,metered_sessions:true} : {}) } });
+          ...(deps.providerMode === 'managed' ? {managed_ai:true,metered_sessions:true} : {}),
+          ...(deps.subscriptions?{subscription_checkout:'razorpay_test'}:{}) } });
       } else if (req.url === '/v1/wallet') {
         await deps.billing?.current(account.id, identity.sessionId);
         const wallet = await deps.accounts.getWallet(account.id);
@@ -204,7 +222,7 @@ export function createLocalServer(deps: Dependencies) {
       }
     } catch (error) {
       if (res.destroyed) return;
-      const failure = error instanceof ApiError || error instanceof BillingError ? error : error instanceof AuthUnavailableError ?
+      const failure = error instanceof ApiError || error instanceof BillingError || error instanceof PaymentError ? error : error instanceof AuthUnavailableError ?
         new ApiError(503, 'auth_unavailable') : error instanceof AccountDisabledError ?
           new ApiError(403, 'account_disabled') : error instanceof SessionRevokedError ?
             new ApiError(401, 'session_revoked') : new ApiError(500, 'internal_error');

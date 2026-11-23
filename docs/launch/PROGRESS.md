@@ -1,5 +1,22 @@
 # Launch work progress
 
+## 2026-11-23 — Razorpay test checkout and verified invoice grants
+
+Owner selected Razorpay test mode. Added disabled-by-default configuration,
+test-key-only gateway, migration 009, signed account/checkout routes, bounded
+raw webhook verification, authoritative payment/invoice checks and atomic
+invoice/ledger/event admission. Renewals grant once per nonoverlapping period;
+authorization/failed/forged events grant nothing. Unknown checkout results cannot
+blindly create a second subscription. Added native purchase controls with visible
+plan terms, validated link, stable key and logout guards.
+
+Verification: 42 offline backend tests/typecheck, 52 database tests, 380 native
+checks and compiled Swift payment/session HTTP fixture smoke. No Razorpay API,
+browser checkout, real payment, notification, Claude/STT, personal device capture,
+secret configuration or installed-app change occurred. All switches remain off.
+Actual sandbox checks, cancellation/refund/recovery tools, website and real-service
+verification are pending. [Setup and limits](RAZORPAY_TEST_SUBSCRIPTIONS.md).
+
 ## 2026-11-23 — Managed native session and provider consumption
 
 Connected managed-account capabilities to native metering, typed-answer SSE and

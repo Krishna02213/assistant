@@ -34,6 +34,11 @@ managed meter/provider consumption is now integrated and passes a compiled Swift
 HTTP fixture journey (MANAGED_NATIVE_SESSION.md). Live/device checks still remain;
 no paid calls were made.
 
+Razorpay test subscriptions are now configuration-ready, including native checkout
+controls and atomic verified invoice-to-minute grants (RAZORPAY_TEST_SUBSCRIPTIONS.md).
+They pass fixture tests but real sandbox checkout/renewal, cancellation/refund tools
+and website/download packaging remain incomplete. This does not complete Day 2.
+
 ## Dependencies and accounting
 
 The owner chose configuration-ready work without a Supabase project. Real sign-in

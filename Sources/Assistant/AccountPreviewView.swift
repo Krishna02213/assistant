@@ -21,7 +21,7 @@ struct AccountPreviewView: View {
                 Text(managedAuth == nil ? "LOCAL ONLY" : "DEV BACKEND").font(.caption.weight(.semibold)).padding(8)
                     .background(.teal.opacity(0.12), in: Capsule())
             }
-            Text(managedAuth == nil ? "Explore the account experience with sample data. No real sign-in, payment or AI calls happen here." : "Managed sign-in is configured. Account verification uses the local backend. Session and AI access depend on backend configuration. Purchases are not connected.")
+            Text(managedAuth == nil ? "Explore the account experience with sample data. No real sign-in, payment or AI calls happen here." : "Managed sign-in is configured. Account verification uses the local backend. Session, AI and test checkout access depend on backend configuration.")
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             if let snapshot = model.snapshot {
                 VStack(alignment: .leading, spacing: 14) {
@@ -30,10 +30,11 @@ struct AccountPreviewView: View {
                     Text(snapshot.account.email).textSelection(.enabled)
                     Divider()
                     PreviewAccountDataView(data: model.accountData)
+                    if snapshot.subscriptionCheckout { PreviewSubscriptionPanel(model:model.subscription,refreshBalance:{ await model.refresh() }) }
                     if managedAuth == nil || snapshot.meteringAvailable { PreviewMeterPanel(meter: model.meter, account: snapshot) }
                     else {
                         Text("Available time: \(snapshot.wallet.formattedBalance)").font(.title2)
-                        Text("Managed AI and purchases are not configured yet.").font(.caption).foregroundStyle(.secondary)
+                        Text("Managed AI access is not configured yet.").font(.caption).foregroundStyle(.secondary)
                     }
                     if snapshot.meteringAvailable {
                         Button("Open assistant workspace", action: openWorkspace)
@@ -203,7 +204,7 @@ private struct PreviewMeterPanel: View {
                     .font(.system(size: 36, weight: .semibold, design: .rounded)).monospacedDigit()
             }
             if account.meteringAvailable {
-                Text(account.managedAI ? "Active sessions use your included minutes. AI requests use the configured backend providers. Purchases are not connected yet." : "Local sessions consume test minutes. Real AI and subscription payments are not connected.")
+                Text(account.managedAI ? "Active sessions use your included minutes. AI requests use the configured backend providers." : "Local sessions consume test minutes. Real AI and subscription payments are not connected.")
                     .font(.callout).foregroundStyle(.secondary)
                 if let value = meter.snapshot {
                     HStack {

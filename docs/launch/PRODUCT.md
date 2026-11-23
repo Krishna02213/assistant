@@ -20,6 +20,11 @@ are still undecided. Extra top-ups are optional future work, not a required laun
 purchase. Older package examples below are provisional, superseded for the initial
 offer by this bundled subscription decision.
 
+2026-11-23: owner selected **Razorpay test mode**. A configuration-ready monthly
+subscription implementation now exists; see RAZORPAY_TEST_SUBSCRIPTIONS.md.
+Commercial values remain undecided. The explicit accumulate policy is supported
+for testing only, not a finalized customer rollover/refund policy.
+
 Preserve live mic/call transcripts, interviewer labels, automatic/manual spoken
 question detection, streamed Short/Detailed/Notes answers, code rendering,
 typed questions, screenshot answers, local window OCR with review before answer,

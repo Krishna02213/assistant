@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import type { TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { randomUUID, createHmac } from 'node:crypto';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
@@ -22,9 +22,175 @@ import type { ActionProvider } from '../src/ai-actions.ts';
 import { FakeAudioProvider, PostgresAudioRelay } from '../src/audio-relay.ts';
 import type { AudioProvider } from '../src/audio-relay.ts';
 import { ClaudeAnswerProvider, DeepgramAudioProvider } from '../src/managed-providers.ts';
+import { PostgresSubscriptions } from '../src/subscriptions.ts';
+import type { CheckoutRecord } from '../src/razorpay.ts';
 
 const migrationNames = ['001_accounts_wallets.sql','002_auth_sessions.sql','003_credit_sessions.sql',
-  '004_wallet_projection_guard.sql','005_session_command_version.sql','006_answer_requests.sql','007_ai_action_purposes.sql','008_audio_requests.sql'];
+  '004_wallet_projection_guard.sql','005_session_command_version.sql','006_answer_requests.sql','007_ai_action_purposes.sql','008_audio_requests.sql','009_subscription_payments.sql'];
+
+async function subscriptionFixture(t:TestContext){
+  const pool=await database(t);await migrate(pool);
+  const accounts=new PostgresAccounts(pool),billing=new PostgresBilling(pool);
+  const identity=await provider().verify(await token());assert(identity);await accounts.provision(identity);
+  let order:CheckoutRecord|undefined,creates=0,lookups=0,failCreate=false;
+  const secret='fixture-webhook-secret';
+  const start=1_700_000_000,period=30*86400;
+  const resources=(cycle=0)=>{
+    assert(order);
+    return {subscription:{entity:'subscription',id:'sub_fixture',plan_id:'plan_fixture',quantity:1,total_count:12,customer_id:'cust_fixture',notes:{assistant_checkout_id:order.id}},
+      payment:{entity:'payment',id:'pay_cycle'+cycle,invoice_id:'inv_cycle'+cycle,order_id:'order_cycle'+cycle,customer_id:'cust_fixture',amount:12345,currency:'INR',status:'captured',captured:true,amount_refunded:0,refund_status:null},
+      invoice:{entity:'invoice',id:'inv_cycle'+cycle,subscription_id:'sub_fixture',payment_id:'pay_cycle'+cycle,order_id:'order_cycle'+cycle,customer_id:'cust_fixture',status:'paid',amount:12345,amount_paid:12345,amount_due:0,currency:'INR',tax_amount:0,
+        billing_start:start+cycle*period,billing_end:start+(cycle+1)*period,line_items:[{type:'plan',quantity:1,amount:12345,currency:'INR'}]}};
+  };
+  let mutate:(data:ReturnType<typeof resources>)=>void=()=>{};
+  const subscriptions=new PostgresSubscriptions(pool,{plan:{plan_id:'plan_fixture',amount:12345,currency:'INR',included_seconds:600,total_count:12},
+    webhookSecret:secret,accountID:'acc_fixture',gateway:{async create(value){creates++;order=value;
+      if(failCreate)throw new Error('private-provider-secret');return {id:'sub_fixture',url:'https://rzp.io/rzp/fixture'};},
+    async charge(_subscription,payment){lookups++;const result=resources(Number(payment.replace('pay_cycle','')));mutate(result);return result;}}});
+  const server=createLocalServer({identity:provider(),accounts,auth:accounts,billing,subscriptions,now:Date.now,
+    answers:{async *stream(){throw new Error('must never call AI');}}});
+  await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));
+  t.after(()=>new Promise<void>(resolve=>{server.close(()=>resolve());server.closeAllConnections();}));
+  const address=server.address();assert(address&&typeof address!=='string');
+  const jwt=await token();
+  const request=(path:string,options:RequestInit={})=>fetch(`http://127.0.0.1:${address.port}${path}`,{
+    ...options,headers:{authorization:'Bearer '+jwt,...options.headers}});
+  const checkout=(key='subscription-checkout')=>request('/v1/subscription/checkout',{method:'POST',headers:{'idempotency-key':key}});
+  const event=(cycle=0,type='subscription.charged',id='event_'+randomUUID())=>{
+    const raw=Buffer.from(JSON.stringify({entity:'event',account_id:'acc_fixture',event:type,created_at:Math.floor(Date.now()/1000),payload:{
+      subscription:{entity:{id:'sub_fixture'}},payment:{entity:{id:'pay_cycle'+cycle}}}}));
+    return {raw,id,signature:createHmac('sha256',secret).update(raw).digest('hex')};
+  };
+  const webhook=(value:ReturnType<typeof event>)=>request('/v1/payments/webhook',{method:'POST',headers:{'content-type':'application/json',
+    'x-razorpay-event-id':value.id,'x-razorpay-signature':value.signature,authorization:''},body:value.raw});
+  return {pool,billing,accounts,subscriptions,request,checkout,event,webhook,jwt,base:`http://127.0.0.1:${address.port}`,creates:()=>creates,lookups:()=>lookups,
+    failCreate:()=>{failCreate=true;},mutate:(value:typeof mutate)=>{mutate=value;}};
+}
+
+test('subscription checkout requires signed ownership, server prices and a stable key; creation alone grants nothing',async t=>{
+  const f=await subscriptionFixture(t);
+  const denied=await f.request('/v1/subscription/checkout',{method:'POST',headers:{authorization:'Bearer local-alice','idempotency-key':'subscription-checkout'}});
+  assert.equal(denied.status,401);
+  assert.equal((await f.request('/v1/subscription/checkout',{method:'POST',headers:{'idempotency-key':'subscription-checkout','content-type':'application/json'},body:'{"amount":1,"included_seconds":999999}'})).status,400);
+  assert.equal(f.creates(),0);
+  const first=await f.checkout();assert.equal(first.status,200);const value=await first.json();
+  assert.equal(value.test_mode,true);assert.equal(value.plan.amount,12345);assert.equal(value.plan.included_seconds,600);
+  assert.equal(value.checkout.url,'https://rzp.io/rzp/fixture');assert.equal(value.checkout.state,'checkout_open');
+  assert.equal((await f.checkout()).status,200);assert.equal(f.creates(),1);
+  assert.equal((await f.checkout('different-checkout')).status,409);assert.equal(f.creates(),1);
+  assert.equal((await f.subscriptions.current('other-account')).checkout,null);
+  assert.equal((await f.accounts.getWallet(subject))?.available_seconds,0);
+  if(process.env.ASSISTANT_NATIVE_SMOKE_BINARY){
+    const result=await promisify(execFile)(process.env.ASSISTANT_NATIVE_SMOKE_BINARY,['--subscription-smoke'],{
+      timeout:15_000,maxBuffer:16_384,env:{PATH:process.env.PATH,ASSISTANT_MANAGED_FIXTURE:'true',
+        ASSISTANT_MANAGED_FIXTURE_TOKEN:f.jwt,ASSISTANT_PREVIEW_BACKEND_URL:f.base},
+    });
+    assert.match(result.stdout,/Native subscription HTTP smoke passed/);assert.equal(f.creates(),1);
+    t.diagnostic(result.stdout.trim());
+  }
+  await assertLedger(f.pool,subject);
+});
+
+test('subscription authorization/failure/cancellation events and forged notifications grant no minutes',async t=>{
+  const f=await subscriptionFixture(t);assert.equal((await f.checkout()).status,200);
+  const invalid=f.event();invalid.signature='0'.repeat(64);
+  assert.equal((await f.webhook(invalid)).status,400);
+  for(const type of ['subscription.authenticated','subscription.activated','subscription.pending','subscription.halted','subscription.cancelled','payment.failed']){
+    assert.equal((await f.webhook(f.event(0,type))).status,200);
+  }
+  assert.equal(f.lookups(),0);assert.equal((await f.accounts.getWallet(subject))?.available_seconds,0);
+  assert.equal((await f.pool.query('SELECT * FROM assistant.subscription_invoices')).rowCount,0);
+});
+
+test('concurrent checkout requests create at most one provider subscription and revoked accounts cannot start checkout',async t=>{
+  const f=await subscriptionFixture(t);
+  const responses=await Promise.all([f.checkout(),f.checkout(),f.checkout('other-checkout-key')]);
+  assert(responses.some(value=>value.status===200));
+  assert(responses.every(value=>[200,409].includes(value.status)));assert.equal(f.creates(),1);
+  assert.equal((await f.pool.query('SELECT * FROM assistant.subscription_checkouts')).rowCount,1);
+  await f.accounts.revokeSession(subject,sessionId);
+  assert.equal((await f.checkout()).status,401);assert.equal(f.creates(),1);
+  await assert.rejects(f.subscriptions.checkout(subject,'direct-revoked-key',sessionId),/session_revoked/);
+});
+
+test('a paid renewal and stopping an active meter serialize without losing granted or reserved seconds',async t=>{
+  const f=await subscriptionFixture(t);await f.checkout();
+  await f.billing.grantIncludedSeconds(subject,'active-meter-fixture',60);
+  const prepared=await f.billing.prepare(subject,'payment-meter-prepare',sessionId);
+  const active=await f.billing.act(subject,prepared.session.id,'activate','payment-meter-activate',sessionId);
+  const [response,stopped]=await Promise.all([f.webhook(f.event()),f.billing.act(subject,active.session.id,'stop','payment-meter-stop',sessionId)]);
+  assert.equal(response.status,200);
+  const wallet=await f.accounts.getWallet(subject);assert(wallet);
+  assert.equal(wallet.available_seconds,660-stopped.session.charged_seconds);assert.equal(wallet.reserved_seconds,0);
+  await assertLedger(f.pool,subject);
+});
+
+test('concurrent duplicate events and different event IDs for the same invoice grant exactly once',async t=>{
+  const f=await subscriptionFixture(t);assert.equal((await f.checkout()).status,200);
+  const event=f.event();
+  const results=await Promise.all([f.webhook(event),f.webhook(event),f.webhook(f.event())]);
+  for(const response of results)assert.equal(response.status,200);
+  assert.equal((await f.accounts.getWallet(subject))?.available_seconds,600);
+  assert.equal((await f.pool.query('SELECT * FROM assistant.subscription_invoices')).rowCount,1);
+  assert.equal((await f.pool.query("SELECT * FROM assistant.credit_ledger WHERE kind='grant'")).rowCount,1);
+  const conflict={...event,raw:Buffer.concat([event.raw,Buffer.from(' ')])};
+  conflict.signature=createHmac('sha256','fixture-webhook-secret').update(conflict.raw).digest('hex');
+  assert.equal((await f.webhook(conflict)).status,409);
+  await assertLedger(f.pool,subject);
+});
+
+test('paid renewals grant once per nonoverlapping invoice period even when notifications arrive out of order',async t=>{
+  const f=await subscriptionFixture(t);await f.checkout();
+  for(const cycle of [2,0,1])assert.equal((await f.webhook(f.event(cycle))).status,200);
+  assert.equal((await f.accounts.getWallet(subject))?.available_seconds,1800);
+  f.mutate(value=>{value.invoice.billing_start-=86400;});
+  assert.equal((await f.webhook(f.event(3))).status,409);
+  assert.equal((await f.accounts.getWallet(subject))?.available_seconds,1800);
+  await assertLedger(f.pool,subject);
+});
+
+test('charge verification rejects wrong amount/currency/customer/plan, refunds, unpaid invoices and authorization-only payments',async t=>{
+  const f=await subscriptionFixture(t);await f.checkout();
+  const mutations:Array<Parameters<typeof f.mutate>[0]>=[
+    value=>{value.payment.amount=1;},value=>{value.invoice.amount_paid=1;},value=>{value.invoice.currency='USD';},
+    value=>{value.subscription.plan_id='plan_other';},value=>{value.subscription.customer_id='cust_other';},
+    value=>{value.payment.amount_refunded=1;},value=>{value.payment.status='authorized';value.payment.captured=false;},
+    value=>{value.invoice.status='issued';},value=>{value.invoice.subscription_id='sub_other';},
+    value=>{value.invoice.payment_id='pay_other';},value=>{value.invoice.line_items[0].type='addon';},
+    value=>{value.invoice.billing_end=value.invoice.billing_start;},value=>{value.invoice.line_items[0].quantity=2;},
+    value=>{value.subscription.notes.assistant_checkout_id='11111111-1111-4111-8111-111111111111';},
+  ];
+  for(const mutate of mutations){f.mutate(mutate);assert.equal((await f.webhook(f.event())).status,422);}
+  assert.equal((await f.accounts.getWallet(subject))?.available_seconds,0);
+  assert.equal((await f.pool.query('SELECT * FROM assistant.payment_events')).rowCount,0);
+  assert.equal((await f.pool.query('SELECT * FROM assistant.subscription_invoices')).rowCount,0);
+});
+
+test('invoice admission, minute grant and webhook receipt roll back together and recover on redelivery',async t=>{
+  const f=await subscriptionFixture(t);await f.checkout();
+  await f.pool.query(`CREATE FUNCTION assistant.fail_payment_fixture() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN RAISE EXCEPTION 'fixture failure'; END $$;
+    CREATE TRIGGER fail_payment_fixture BEFORE INSERT ON assistant.payment_events FOR EACH ROW EXECUTE FUNCTION assistant.fail_payment_fixture()`);
+  const event=f.event();assert.equal((await f.webhook(event)).status,500);
+  assert.equal((await f.accounts.getWallet(subject))?.available_seconds,0);
+  assert.equal((await f.pool.query('SELECT * FROM assistant.subscription_invoices')).rowCount,0);
+  assert.equal((await f.pool.query('SELECT * FROM assistant.payment_events')).rowCount,0);
+  await f.pool.query('DROP TRIGGER fail_payment_fixture ON assistant.payment_events');
+  assert.equal((await f.webhook(event)).status,200);
+  assert.equal((await f.accounts.getWallet(subject))?.available_seconds,600);
+  await assertLedger(f.pool,subject);
+});
+
+test('uncertain Razorpay create cannot be blindly retried, but a verified charge can recover its durable checkout',async t=>{
+  const f=await subscriptionFixture(t);f.failCreate();
+  const first=await f.checkout();assert.equal(first.status,503);assert(!JSON.stringify(await first.json()).includes('private-provider-secret'));
+  assert.equal((await f.checkout()).status,409);assert.equal((await f.checkout('different-checkout')).status,409);
+  assert.equal(f.creates(),1);assert.equal((await f.accounts.getWallet(subject))?.available_seconds,0);
+  assert.equal((await f.webhook(f.event())).status,200);
+  assert.equal((await f.accounts.getWallet(subject))?.available_seconds,600);
+  assert.equal((await f.subscriptions.current(subject)).checkout?.state,'credited');
+  await assertLedger(f.pool,subject);
+});
 
 // Each test gets its own generated DB. Never truncate the development database.
 async function database(t: TestContext) {

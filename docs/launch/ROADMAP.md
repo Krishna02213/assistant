@@ -10,6 +10,10 @@ implemented/tested with fixtures. Live login/device/provider verification, check
 and the website remain incomplete. The Claude-call
 restriction remains active. Historical launch schedules below are not current.
 
+Nov 23 payment update: Razorpay test checkout, native purchase controls and verified
+invoice grants are implemented/tested locally. Actual sandbox activity and payment
+cancellation/refund/reconciliation tools remain pending. [Evidence](RAZORPAY_TEST_SUBSCRIPTIONS.md).
+
 Additional 2026-11-18 milestone: the Mac preview now consumes persistent test
 minutes through start/pause/resume/stop, renews leases and recovers old sessions
 without silently resuming. Backend command versions reject delayed actions.

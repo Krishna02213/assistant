@@ -49,6 +49,7 @@ struct PreviewAccountSnapshot: Equatable {
     let wallet: PreviewWallet
     var meteringAvailable = false
     var managedAI = false
+    var subscriptionCheckout = false
 }
 
 enum PreviewAccountError: LocalizedError {
@@ -133,7 +134,7 @@ final class PreviewBackendClient: PreviewAccountService, PreviewAnswerService {
 
     func load(_ persona: PreviewPersona) async throws -> PreviewAccountSnapshot {
         struct Me: Decodable {
-            struct Capabilities: Decodable { let paid_sessions: Bool; let managed_ai: Bool?; let metered_sessions: Bool? }
+            struct Capabilities: Decodable { let paid_sessions: Bool; let managed_ai: Bool?; let metered_sessions: Bool?; let subscription_checkout: String? }
             let account: PreviewAccount
             let mode: String
             let capabilities: Capabilities
@@ -155,7 +156,8 @@ final class PreviewBackendClient: PreviewAccountService, PreviewAnswerService {
         }
         let managedAI = managedMode && me.capabilities.managed_ai == true && me.capabilities.metered_sessions == true
         guard !managedMode || me.capabilities.managed_ai != true || managedAI else { throw PreviewAccountError.response }
-        return PreviewAccountSnapshot(account: me.account, wallet: wallet, meteringAvailable: me.mode == "local-ledger" || managedAI, managedAI: managedAI)
+        return PreviewAccountSnapshot(account: me.account, wallet: wallet, meteringAvailable: me.mode == "local-ledger" || managedAI, managedAI: managedAI,
+                                      subscriptionCheckout: managedMode && me.capabilities.subscription_checkout == "razorpay_test")
     }
 
     func streamAnswer(_ persona: PreviewPersona, session meter: PreviewMeterSession, question: String,
@@ -244,6 +246,7 @@ final class AccountPreviewModel: ObservableObject {
     let accountData: PreviewAccountDataModel
     let audio: PreviewAudioModel
     let captureCheck: CaptureCheckModel
+    let subscription: PreviewSubscriptionModel
     private let service: any PreviewAccountService
     private var persona: PreviewPersona?
     private var generation = 0
@@ -251,6 +254,7 @@ final class AccountPreviewModel: ObservableObject {
 
     init(service: any PreviewAccountService, files: PreviewAccountFiles? = nil) {
         self.service = service
+        subscription = PreviewSubscriptionModel(service: service as? any PreviewSubscriptionService)
         meter = PreviewMeterModel(service: service as? any PreviewMeterService)
         let responseModel = PreviewAnswerModel(service: service as? any PreviewAnswerService)
         answers = responseModel
@@ -272,6 +276,7 @@ final class AccountPreviewModel: ObservableObject {
         let current = generation
         request?.cancel()
         snapshot = nil
+        subscription.detach()
         persona = nil
         message = nil
         isBusy = true
@@ -293,6 +298,8 @@ final class AccountPreviewModel: ObservableObject {
             persona = selected
             answers.restore(accountData.attach(selected.storageKey))
             await meter.attach(selected, enabled: value.meteringAvailable)
+            guard generation == current else { return }
+            await subscription.attach(selected, enabled:value.subscriptionCheckout)
         } catch {
             guard generation == current else { return }
             // Present only our known errors, never raw transport/provider text.
@@ -311,6 +318,8 @@ final class AccountPreviewModel: ObservableObject {
             snapshot = value; message = nil
             if meter.isEnabled != value.meteringAvailable { await meter.attach(persona, enabled: value.meteringAvailable) }
             else if value.meteringAvailable { await meter.recover(pauseActive: meter.needsRecovery) }
+            guard current == generation else { return }
+            await subscription.attach(persona, enabled:value.subscriptionCheckout)
         } catch {
             guard current == generation else { return }
             message = (error as? PreviewAccountError)?.localizedDescription ?? PreviewAccountError.unavailable.localizedDescription
@@ -331,6 +340,8 @@ final class AccountPreviewModel: ObservableObject {
             persona = selected; snapshot = value; message = nil
             meter.renewIdentity(selected)
             if meter.isEnabled != value.meteringAvailable { await meter.attach(selected, enabled: value.meteringAvailable) }
+            guard current == generation else { return }
+            await subscription.attach(selected, enabled:value.subscriptionCheckout)
         } catch {
             guard current == generation else { return }
             // Failure must not leave an old credential appearing refreshed.
@@ -340,6 +351,7 @@ final class AccountPreviewModel: ObservableObject {
 
     @discardableResult
     func logout(revoke: Bool = true) async -> Bool {
+        subscription.detach()
         let previous = persona
         answers.clear(notify: false)
         audio.stop(clear: true)
