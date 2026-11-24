@@ -18,6 +18,8 @@ Open `http://127.0.0.1:4173`. `ASSISTANT_WEBSITE_PORT` selects another local por
 The server binds loopback, restricts serving to its output tree, blocks writes and
 sets a local-only content policy. It does not expose the backend or payment keys.
 `python3 scripts/verify-beta.py --http` checks the package and served download.
+Add `--selftest` to execute all offline native checks from the extracted ZIP before
+discarding the temporary extraction. No original installed app is invoked.
 
 `build/beta/Assistant-beta-macos-arm64.zip` is produced on the current Apple silicon
 machine; Intel filenames are generated only when an Intel binary is actually built.

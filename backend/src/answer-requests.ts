@@ -3,6 +3,7 @@ import type { Pool } from 'pg';
 import { BillingError, PostgresBilling } from './billing.ts';
 import { actionPurposes } from './ai-actions.ts';
 import type { AIPurpose } from './ai-actions.ts';
+import type {ProviderContext} from './request-context.ts';
 
 export const answerLimits = { durationMs: 8000, outputBytes: 32_768, chunks: 256, perSession: 30, perUserMinute: 20, checkIntervalMs: 100 };
 
@@ -11,12 +12,12 @@ export class PostgresAnswerRequests {
   private billing: PostgresBilling;
   constructor(pool: Pool, billing: PostgresBilling) { this.pool = pool; this.billing = billing; }
 
-  async claim(userId: string, sessionId: string, key: string, question: string, version: number, authSessionId?: string, purpose: AIPurpose = 'answer'): Promise<string> {
+  async claim(userId: string, sessionId: string, key: string, question: string, version: number, authSessionId?: string, purpose: AIPurpose = 'answer',context?:ProviderContext): Promise<string> {
     if (purpose !== 'answer' && !actionPurposes.some(value => value === purpose)) throw new BillingError(400, 'invalid_ai_purpose');
     if (!/^[A-Za-z0-9._:-]{8,128}$/.test(key)) throw new BillingError(400, 'invalid_idempotency_key');
     // Preserve fingerprints for pre-migration answer retries.
     const payload = purpose === 'answer' ? { sessionId, question } : { sessionId, question, purpose };
-    const fingerprint = createHash('sha256').update(JSON.stringify(payload)).digest('hex');
+    const fingerprint = createHash('sha256').update(JSON.stringify(context?{...payload,context}:payload)).digest('hex');
     return this.billing.withActiveSession(userId, sessionId, async (client, now) => {
       const old = await client.query('SELECT fingerprint,state FROM assistant.answer_requests WHERE user_id=$1 AND operation_key=$2', [userId, key]);
       if (old.rowCount) {

@@ -1,5 +1,11 @@
 # Backend provider adapters
 
+Day 2 update (November 24): bounded JPEG screenshot context and opted-in account
+resume/job context now reach the managed provider through authenticated requests.
+Automatic Them-question answers are opt-in and locally detected. Context remains
+out of the DB, and operation fingerprints include it. [Current bounds and tests](DAY2_VERIFICATION.md).
+Earlier scope statements below are historical; no real provider calls are verified.
+
 November 24 update: managed explicit classification, drafts, summaries, readiness
 and reviewed screen-text actions now use purpose-specific bounded prompts and the
 shared session admission. Structured classifier/readiness output is validated.

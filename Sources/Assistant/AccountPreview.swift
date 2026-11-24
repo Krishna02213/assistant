@@ -170,9 +170,14 @@ final class PreviewBackendClient: PreviewAccountService, PreviewAnswerService {
 
     func streamAction(_ persona: PreviewPersona, session meter: PreviewMeterSession, input: String,
                       key: String, purpose: PreviewAIPurpose) -> AsyncThrowingStream<PreviewAnswerEvent, Error> {
+        streamRequest(persona,session:meter,input:input,key:key,purpose:purpose,request:nil)
+    }
+    func streamRequest(_ persona: PreviewPersona, session meter: PreviewMeterSession, input: String,
+                      key: String, purpose: PreviewAIPurpose, request context: PreviewRequestContext?) -> AsyncThrowingStream<PreviewAnswerEvent, Error> {
         AsyncThrowingStream { continuation in
             let operation = Task { @MainActor in
                 do {
+                    try Task.checkCancellation()
                     guard UUID(uuidString: meter.id) != nil, meter.user_id == persona.rawValue,
                           meter.state == .active, persona.isManaged == self.managedMode,
                           !self.managedMode || purpose == .answer || self.managedActionOwner == persona.storageKey else { throw PreviewAnswerError.inactive }
@@ -183,7 +188,12 @@ final class PreviewBackendClient: PreviewAccountService, PreviewAnswerService {
                     request.setValue(String(meter.command_version), forHTTPHeaderField: "X-Session-Version")
                     request.setValue("application/json", forHTTPHeaderField: "Content-Type")
                     request.setValue("text/event-stream", forHTTPHeaderField: "Accept")
-                    request.httpBody = try JSONSerialization.data(withJSONObject: [purpose.inputField: input])
+                    var body: [String:Any] = [purpose.inputField:input]
+                    if let context, !context.isEmpty {
+                        let validated = try context.validated(purpose:purpose)
+                        body["context"] = try JSONSerialization.jsonObject(with:JSONEncoder().encode(validated))
+                    }
+                    request.httpBody = try JSONSerialization.data(withJSONObject:body)
                     let (bytes, response) = try await self.session.bytes(for: request)
                     guard let http = response as? HTTPURLResponse else { throw PreviewAnswerError.invalidResponse }
                     guard http.statusCode == 200 else { throw PreviewAnswerError.rejected(http.statusCode) }
@@ -250,6 +260,8 @@ final class AccountPreviewModel: ObservableObject {
     let audio: PreviewAudioModel
     let captureCheck: CaptureCheckModel
     let subscription: PreviewSubscriptionModel
+    let automatic: AutomaticAnswerModel
+    let screenshot: ReviewedScreenshotModel
     private let service: any PreviewAccountService
     private var persona: PreviewPersona?
     private var generation = 0
@@ -259,17 +271,25 @@ final class AccountPreviewModel: ObservableObject {
         self.service = service
         subscription = PreviewSubscriptionModel(service: service as? any PreviewSubscriptionService)
         meter = PreviewMeterModel(service: service as? any PreviewMeterService)
-        let responseModel = PreviewAnswerModel(service: service as? any PreviewAnswerService)
+        let data = PreviewAccountDataModel(files: files)
+        accountData = data
+        let responseService = (service as? any PreviewAnswerService).map { ContextualPreviewService(base:$0,data:data) }
+        let responseModel = PreviewAnswerModel(service: responseService)
         answers = responseModel
+        let auto = AutomaticAnswerModel(meter:meter,answers:responseModel)
+        automatic = auto
+        let screen = ReviewedScreenshotModel(meter:meter,answers:responseModel)
+        screenshot = screen
         let audioModel = PreviewAudioModel(service: service as? any PreviewAudioService)
         audio = audioModel
         let capture = CaptureCheckModel(meter: meter, service: service as? any PreviewAudioService)
         captureCheck = capture
-        let data = PreviewAccountDataModel(files: files)
-        accountData = data
+        capture.onTranscript = { [weak auto] value,persona,session in auto?.receive(value,persona:persona,session:session) }
+        capture.onCaptureEnded = { [weak auto] in auto?.stop() }
         responseModel.onCompleted = { [weak data] in data?.completed($0) }
         responseModel.onClear = { [weak data] in data?.clearHistory() }
-        meter.onInactive = { [weak responseModel, weak audioModel, weak capture] in
+        meter.onInactive = { [weak responseModel, weak audioModel, weak capture, weak auto, weak screen] in
+            auto?.stop(); screen?.clear()
             responseModel?.cancel(); audioModel?.stop(); capture?.meterBecameInactive()
         }
     }
@@ -284,6 +304,7 @@ final class AccountPreviewModel: ObservableObject {
         message = nil
         isBusy = true
         answers.clear(notify: false)
+        automatic.stop(); screenshot.clear()
         audio.stop(clear: true)
         captureCheck.cancel(clear: true)
         accountData.detach()
@@ -354,6 +375,7 @@ final class AccountPreviewModel: ObservableObject {
 
     @discardableResult
     func logout(revoke: Bool = true) async -> Bool {
+        automatic.stop(); screenshot.clear()
         subscription.detach()
         let previous = persona
         answers.clear(notify: false)

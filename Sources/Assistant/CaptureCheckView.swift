@@ -11,7 +11,7 @@ struct CaptureCheckPanel: View {
                     .font(.caption).foregroundStyle(.secondary)
                 HStack {
                     if model.isRunning {
-                        Button("Stop capture") { model.cancel() }
+                        Button("Stop capture") { model.cancel(); Task { await model.waitForStop() } }
                     } else {
                     Button("Start capture check") { model.start() }
                         .disabled(model.isRunning || !meter.isEnabled || meter.isBusy || meter.needsRecovery || meter.snapshot?.session.state.isOpen == true)

@@ -11,6 +11,7 @@ import type { ActionPurpose } from './ai-actions.ts';
 import { readAudioChunk, relayAudio } from './audio-relay.ts';
 import type { AudioChannel } from './audio-relay.ts';
 import { PaymentError } from './razorpay.ts';
+import {validateContext} from './request-context.ts';
 
 class ApiError extends Error {
   status: number;
@@ -22,7 +23,7 @@ class ApiError extends Error {
   }
 }
 
-async function readQuestion(req: IncomingMessage, field = 'question'): Promise<string> {
+async function readInput(req: IncomingMessage, field = 'question',withContext=false) {
   if (req.headers['content-type']?.split(';')[0].trim().toLowerCase() !== 'application/json') {
     throw new ApiError(415, 'unsupported_media_type');
   }
@@ -30,7 +31,7 @@ async function readQuestion(req: IncomingMessage, field = 'question'): Promise<s
   const chunks: Buffer[] = [];
   for await (const chunk of req) {
     size += chunk.length;
-    if (size > 16_384) throw new ApiError(413, 'payload_too_large');
+    if (size > (withContext?750_000:16_384)) throw new ApiError(413, 'payload_too_large');
     chunks.push(chunk);
   }
   let body: unknown;
@@ -38,13 +39,14 @@ async function readQuestion(req: IncomingMessage, field = 'question'): Promise<s
   catch { throw new ApiError(400, 'invalid_json'); }
   if (!body || typeof body !== 'object' || Array.isArray(body)) throw new ApiError(400, 'invalid_question');
   const fields = body as Record<string, unknown>;
-  if (Object.keys(fields).some(key => key !== field)) throw new ApiError(400, 'unknown_field');
+  if (Object.keys(fields).some(key => key !== field && (!withContext || key!=='context'))) throw new ApiError(400, 'unknown_field');
   const input = fields[field];
   if (typeof input !== 'string' || !input.trim() || input.length > 4000) {
     throw new ApiError(400, 'invalid_question');
   }
-  return input.trim();
+  return {input:input.trim(),context:withContext?validateContext(fields.context):undefined};
 }
+async function readQuestion(req:IncomingMessage){return (await readInput(req)).input;}
 
 function json(res: ServerResponse, status: number, body: unknown) {
   res.writeHead(status, { 'content-type': 'application/json; charset=utf-8' });
@@ -173,14 +175,16 @@ export function createLocalServer(deps: Dependencies) {
       } else if ((answerMatch || actionMatch) && deps.answerRequests && deps.billing) {
         const purpose = actionMatch?.[2] as ActionPurpose | undefined;
         const targetSession = (answerMatch ?? actionMatch)![1];
-        const question = await readQuestion(req, purpose ? 'input' : 'question');
+        const {input:question,context}=await readInput(req,purpose?'input':'question',true);
+        if(context&&purpose&&!['draft','screen'].includes(purpose))throw new ApiError(400,'context_not_allowed');
+        if(context?.image_jpeg&&purpose!=='screen')throw new ApiError(400,'image_not_allowed');
         const key = req.headers['idempotency-key'];
         const version = req.headers['x-session-version'];
         if (version === undefined) throw new ApiError(428, 'session_version_required');
         if (typeof version !== 'string' || !/^\d{1,10}$/.test(version) || Number(version) > 2_147_483_647) throw new ApiError(400, 'invalid_session_version');
-        const claimed = await deps.answerRequests.claim(account.id, targetSession, typeof key === 'string' ? key : '', question, Number(version), identity.sessionId, purpose);
+        const claimed = await deps.answerRequests.claim(account.id, targetSession, typeof key === 'string' ? key : '', question, Number(version), identity.sessionId, purpose,context);
         await streamMeteredAnswer({ store: deps.answerRequests,
-          provider: purpose ? actionAdapter(deps.actions!, purpose) : deps.answers, purpose, simulated:deps.providerMode !== 'managed', userId: account.id,
+          provider: purpose ? actionAdapter(deps.actions!, purpose) : deps.answers, purpose, context, simulated:deps.providerMode !== 'managed', userId: account.id,
           sessionId: targetSession, requestId: claimed, authSessionId: identity.sessionId,
           tokenExpiresAt: identity.expiresAt, now: deps.now, question, response: res, clientSignal: abort.signal });
       } else if (deps.billing && req.url?.startsWith('/v1/sessions')) {

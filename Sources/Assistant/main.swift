@@ -4,10 +4,11 @@ import Foundation
 let arguments = CommandLine.arguments
 
 // Preview entry points execute before any original session/key/provider setup.
-if arguments.contains("--account-selftest") || arguments.contains("--account-smoke") || arguments.contains("--meter-smoke") || arguments.contains("--answer-smoke") || arguments.contains("--action-smoke") || arguments.contains("--audio-smoke") || arguments.contains("--capture-smoke") || arguments.contains("--continuous-smoke") || arguments.contains("--managed-session-smoke") || arguments.contains("--subscription-smoke") {
+if arguments.contains("--account-selftest") || arguments.contains("--account-smoke") || arguments.contains("--meter-smoke") || arguments.contains("--answer-smoke") || arguments.contains("--action-smoke") || arguments.contains("--audio-smoke") || arguments.contains("--capture-smoke") || arguments.contains("--continuous-smoke") || arguments.contains("--managed-session-smoke") || arguments.contains("--subscription-smoke") || arguments.contains("--workflow-smoke") {
     Task { @MainActor in
         let code: Int32
-        if arguments.contains("--subscription-smoke") { code = await SubscriptionPreviewTests.smoke() }
+        if arguments.contains("--workflow-smoke") { code = await IntegratedWorkflowTests.smoke() }
+        else if arguments.contains("--subscription-smoke") { code = await SubscriptionPreviewTests.smoke() }
         else if arguments.contains("--managed-session-smoke") { code = await ManagedSessionTests.smoke() }
         else if arguments.contains("--continuous-smoke") { code = await ContinuousCaptureTests.smoke() }
         else if arguments.contains("--capture-smoke") { code = await CaptureCheckTests.smoke() }
@@ -28,7 +29,8 @@ if arguments.contains("--account-selftest") || arguments.contains("--account-smo
             let continuous = await ContinuousCaptureTests.run()
             let managedSessions = await ManagedSessionTests.run()
             let subscriptions = await SubscriptionPreviewTests.run()
-            code = max(subscriptions, max(managedSessions, max(continuous, max(auth, max(capture, max(audio, max(actions, max(files, max(account, max(meter, answer))))))))))
+            let integrated = await IntegratedWorkflowTests.run()
+            code = max(integrated, max(subscriptions, max(managedSessions, max(continuous, max(auth, max(capture, max(audio, max(actions, max(files, max(account, max(meter, answer)))))))))))
         }
         exit(code)
     }

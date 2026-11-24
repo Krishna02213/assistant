@@ -131,6 +131,8 @@ private final class CaptureCheckOutput: NSObject, SCStreamOutput, SCStreamDelega
 
 @MainActor
 final class CaptureCheckModel: ObservableObject {
+    var onTranscript: ((PreviewAudioTranscript,PreviewPersona,PreviewMeterSession) -> Void)?
+    var onCaptureEnded: (() -> Void)?
     @Published private(set) var isRunning = false
     @Published private(set) var message: String?
     @Published private(set) var transcripts: [PreviewAudioTranscript] = []
@@ -140,6 +142,7 @@ final class CaptureCheckModel: ObservableObject {
     private var source: (any CaptureCheckSource)?
     private var mailbox: (any CapturePCMReceiver)?
     private var operation: Task<Void, Never>?
+    private var stopTask: Task<Void,Never>?
     private var generation = 0
     private var ownedSession: String?
     private var finishing = false
@@ -155,6 +158,7 @@ final class CaptureCheckModel: ObservableObject {
     @discardableResult
     func start(continuous: Bool = false) -> Task<Void, Never> {
         guard !isRunning else { return Task {} }
+        stopTask = nil
         generation += 1; let current = generation
         isRunning = true; message = "Waiting for audio permissions…"; transcripts = []
         let job = Task {
@@ -164,6 +168,7 @@ final class CaptureCheckModel: ObservableObject {
                 if generation == current {
                     source?.stop(); source = nil; mailbox?.clear(); mailbox = nil
                     operation = nil; ownedSession = nil; isRunning = false; finishing = false; preparing = false
+                    onCaptureEnded?()
                 }
             }
             guard current == generation else { return }
@@ -249,6 +254,7 @@ final class CaptureCheckModel: ObservableObject {
                 let results = try await (mine, theirs)
                 guard current == generation else { return }
                 let validated = [try results.0.validated(channel: .me, sequence: mineSequence, expectedSimulated: !persona.isManaged), try results.1.validated(channel: .them, sequence: theirsSequence, expectedSimulated: !persona.isManaged)]
+                for value in validated { onTranscript?(value,persona,session) }
                 finishing = true
                 await meter.act(.stop)
                 guard generation == current else { return }
@@ -289,25 +295,37 @@ final class CaptureCheckModel: ObservableObject {
                 if meter.needsRecovery { throw ContinuousAudioError.interrupted }
                 try await Task.sleep(for: .milliseconds(20)); continue
             }
-            let value = try await meter.withAudioContext { persona, session in
+            let received = try await meter.withAudioContext { persona, session in
                 guard persona.rawValue == owner, session.id == sessionID else { throw ContinuousAudioError.interrupted }
-                return try await service.sendAudio(persona, session: session, channel: channel,
+                let value = try await service.sendAudio(persona, session: session, channel: channel,
                     sequence: next, pcm: frame, key: UUID().uuidString).validated(channel: channel, sequence: next, expectedSimulated: !persona.isManaged)
+                return (value,persona,session)
             }
             guard generation == current else { throw CancellationError() }
-            transcripts.append(value)
+            transcripts.append(received.0); onTranscript?(received.0,received.1,received.2)
             transcripts = Array(transcripts.suffix(40))
             pending = nil; next += 1; lastFrame = .now
         }
     }
     func meterBecameInactive() { if isRunning && !finishing && !(preparing && meter.needsRecovery) { cancel() } }
     func cancel(clear: Bool = false) {
+        onCaptureEnded?()
         let active = isRunning
         generation += 1; operation?.cancel(); operation = nil
         source?.stop(); source = nil; mailbox?.clear(); mailbox = nil; isRunning = false; finishing = false; preparing = false
         let old = ownedSession; ownedSession = nil
         if clear { transcripts = []; message = nil }
         else if active { message = "Capture cancelled. Devices stopped and session cleanup requested." }
-        if let old { Task { if meter.snapshot?.session.id == old { await meter.act(.stop) } } }
+        if let old {
+            let clock = meter
+            stopTask = Task { if clock.snapshot?.session.id == old { await clock.act(.stop) } }
+        }
+    }
+    func waitForStop() async {
+        let current = generation
+        await stopTask?.value
+        guard current == generation else { return }
+        if meter.snapshot?.session.state == .stopped { message = "Capture and session stop confirmed." }
+        else if meter.snapshot?.session.state.isOpen == true { message = "Capture stopped. Session stop is unconfirmed; recover the meter." }
     }
 }

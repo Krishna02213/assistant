@@ -1,5 +1,21 @@
 # Launch work progress
 
+## 2026-11-24 — Day 2 local integration milestone
+
+Connected validated Them transcripts to opt-in bounded automatic answers. Added
+reviewed screenshot capture/import/upload and same-account profile context with
+explicit opt-in, strict limits and no database content storage. Fixed awaitable
+watchdog billing cleanup and stale account balance after workspace hide. Rebuilt
+the separate beta and website package; original installed app remains untouched.
+
+Verification: 47 backend tests/typecheck, 58 DB tests with the compiled Mac journey,
+269 preview checks and 138 original checks (512 total). Fresh ZIP passes native
+self-tests, checksum, file whitelist, executable mode and signature validation.
+Desktop sample flow/empty-wallet/account switching and the balance fix were observed
+via native UI; browser rendering remains unavailable. No paid providers or actual
+device/Google/OTP/Keychain/Razorpay credentials were exercised. All call gates stay
+off. [Evidence and remaining live-service/production gates](DAY2_VERIFICATION.md).
+
 ## 2026-11-24 — Day 1 local beta milestone
 
 Completed local website/download/support/privacy content and a real, whitelisted

@@ -51,9 +51,15 @@ struct MeteredOverlayView: View {
                     .accessibilityLabel("Next answer").disabled(answers.selectedAnswer >= answers.answerCount - 1)
             }
             Divider()
+            ScrollView {
+            VStack(alignment:.leading,spacing:8) {
             if account.snapshot?.managedAI != true || account.snapshot?.managedActions == true { PreviewPurposePicker(answers: answers, managed: account.snapshot?.managedAI == true) }
             PreviewAudioPanel(audio: account.audio, meter: meter)
             CaptureCheckPanel(model: account.captureCheck, meter: meter, managed: account.snapshot?.managedAI == true)
+            AutomaticAnswerPanel(model:account.automatic,meter:meter) { text in answers.question = text; answers.purpose = .answer }
+            if account.snapshot?.managedActions == true { ReviewedScreenshotPanel(model:account.screenshot,meter:meter) }
+            }
+            }.frame(maxHeight:300)
             ScrollView {
                 if let card = answers.displayedCard {
                     CardView(card: card, fontSize: fontSize).frame(maxWidth: .infinity, alignment: .leading)
@@ -79,7 +85,7 @@ struct MeteredOverlayView: View {
                 Spacer()
                 Button("Clear history") { answers.clear() }
             }
-            Text(account.snapshot?.managedAI == true ? "Minutes run until paused or stopped. Hide pauses; Clear history only clears text. Audio is sent to the configured transcription provider when capture starts. Screen requests are not connected." : "Test minutes run until paused or stopped. Hide pauses; Clear history only clears text. Live transcription and screen capture are not connected.")
+            Text(account.snapshot?.managedAI == true ? "Minutes run until paused or stopped. Hide pauses. Screenshots upload only after review and Send. Profile context and automatic answers are opt-in." : "Test minutes run until paused or stopped. Sample transcripts never trigger automatic AI requests.")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
         .padding(18).frame(minWidth: 480, minHeight: 480)
@@ -130,6 +136,8 @@ final class MeteredOverlayController: NSObject, NSWindowDelegate {
         Task {
             guard accountID != nil, model.snapshot?.account.id == accountID else { return }
             await model.meter.suspend()
+            guard model.snapshot?.account.id == accountID else { return }
+            await model.refresh()
         }
     }
 

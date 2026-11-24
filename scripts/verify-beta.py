@@ -24,6 +24,9 @@ with zipfile.ZipFile(archive_path) as archive:
         with (app / 'Contents/Info.plist').open('rb') as stream:
             info = plistlib.load(stream)
         assert info['CFBundleIdentifier'] == 'local.assistant.accountpreview' and info['AssistantAccountPreview'] is True
+        if '--selftest' in sys.argv:
+            for flag in ('--account-selftest', '--selftest'):
+                subprocess.run([str(app / 'Contents/MacOS/AssistantPreview'), flag], check=True, timeout=60)
 if '--http' in sys.argv:
     base = 'http://127.0.0.1:' + os.environ.get('ASSISTANT_WEBSITE_PORT', '4173') + '/'
     for name in ('', 'support.html', 'privacy.html', 'style.css', 'site.js', 'release.json'):

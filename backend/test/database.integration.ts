@@ -28,7 +28,7 @@ import type { CheckoutRecord } from '../src/razorpay.ts';
 const migrationNames = ['001_accounts_wallets.sql','002_auth_sessions.sql','003_credit_sessions.sql',
   '004_wallet_projection_guard.sql','005_session_command_version.sql','006_answer_requests.sql','007_ai_action_purposes.sql','008_audio_requests.sql','009_subscription_payments.sql','010_payment_management.sql'];
 
-async function subscriptionFixture(t:TestContext){
+async function subscriptionFixture(t:TestContext,managed=false){
   const pool=await database(t);await migrate(pool);
   const accounts=new PostgresAccounts(pool),billing=new PostgresBilling(pool);
   const identity=await provider().verify(await token());assert(identity);await accounts.provision(identity);
@@ -53,8 +53,23 @@ async function subscriptionFixture(t:TestContext){
     async refund(payment,amount,id){refundCalls++;refundResult={id:'rfnd_fixture',entity:'refund',payment_id:payment,amount,currency:'INR',receipt:id,notes:{assistant_refund_id:id},status:refundState};
       if(failRefund)throw new Error('unknown-create');return refundResult;},
     async refundStatus(){return refundResult?{...refundResult,status:refundState}:null;}}});
+  const inputs:unknown[]=[];
+  const fetcher:typeof fetch=async(_url,init)=>{
+    inputs.push(JSON.parse(String(init?.body)));
+    const event=(type:string,extra:object={})=>`event: ${type}\ndata: ${JSON.stringify({type,...extra})}\n\n`;
+    return new Response(event('message_start')+event('content_block_delta',{delta:{type:'text_delta',text:'## Short\n- Workflow fixture answer'}})+
+      event('message_delta',{delta:{stop_reason:'end_turn'}})+event('message_stop'),{headers:{'content-type':'text/event-stream'}});
+  };
+  const managedDeps=managed?{providerMode:'managed' as const,
+    answers:new ClaudeAnswerProvider({apiKey:'fixture-provider-key',model:'fixture',authorized:true,fetcher}),
+    actions:new ClaudeActionProvider({apiKey:'fixture-provider-key',model:'fixture',authorized:true,fetcher}),
+    answerRequests:new PostgresAnswerRequests(pool,billing),audioRelay:new PostgresAudioRelay(pool,billing),
+    audioProvider:new DeepgramAudioProvider({apiKey:'fixture-provider-key',model:'fixture',authorized:true,fetcher:async(_url,init)=>{
+      const bytes=init?.body as Uint8Array;
+      return Response.json({results:{channels:[{alternatives:[{transcript:bytes[0]===1?'How does a cache work?':''}]}]}});
+    }})}:{};
   const server=createLocalServer({identity:provider(),accounts,auth:accounts,billing,subscriptions,now:Date.now,
-    answers:{async *stream(){throw new Error('must never call AI');}}});
+    answers:{async *stream(){throw new Error('must never call AI');}},...managedDeps});
   await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));
   t.after(()=>new Promise<void>(resolve=>{server.close(()=>resolve());server.closeAllConnections();}));
   const address=server.address();assert(address&&typeof address!=='string');
@@ -69,10 +84,35 @@ async function subscriptionFixture(t:TestContext){
   };
   const webhook=(value:ReturnType<typeof event>)=>request('/v1/payments/webhook',{method:'POST',headers:{'content-type':'application/json',
     'x-razorpay-event-id':value.id,'x-razorpay-signature':value.signature,authorization:''},body:value.raw});
-  return {pool,billing,accounts,subscriptions,request,checkout,event,webhook,jwt,base:`http://127.0.0.1:${address.port}`,creates:()=>creates,lookups:()=>lookups,
+  return {pool,billing,accounts,subscriptions,request,checkout,event,webhook,jwt,inputs,base:`http://127.0.0.1:${address.port}`,creates:()=>creates,lookups:()=>lookups,
     failCreate:()=>{failCreate=true;},mutate:(value:typeof mutate)=>{mutate=value;},cancels:()=>cancels,refundCalls:()=>refundCalls,
     failRefund:()=>{failRefund=true;},refundState:(value:string)=>{refundState=value;}};
 }
+
+test('Day 2 compiled Mac journey joins signed checkout, credit grant, dual audio, automatic/profile/image answers and revoked logout',async t=>{
+  if(!process.env.ASSISTANT_NATIVE_SMOKE_BINARY){t.skip('Build and provide ASSISTANT_NATIVE_SMOKE_BINARY for the native journey.');return;}
+  const f=await subscriptionFixture(t,true);
+  const child=promisify(execFile)(process.env.ASSISTANT_NATIVE_SMOKE_BINARY,['--workflow-smoke'],{
+    timeout:15_000,maxBuffer:16_384,env:{PATH:process.env.PATH,ASSISTANT_MANAGED_FIXTURE:'true',
+      ASSISTANT_MANAGED_FIXTURE_TOKEN:f.jwt,ASSISTANT_PREVIEW_BACKEND_URL:f.base},
+  }).then(result=>({result,error:undefined}),error=>({result:undefined,error}));
+  for(let attempt=0;attempt<250;attempt++){
+    if((await f.pool.query('SELECT 1 FROM assistant.subscription_checkouts WHERE provider_subscription IS NOT NULL')).rowCount)break;
+    await setTimeout(20);
+  }
+  const grant=await f.webhook(f.event());assert.equal(grant.status,200);
+  const outcome=await child;
+  if(outcome.error)throw outcome.error;
+  assert.match(outcome.result!.stdout,/Day 2 native HTTP journey passed/);t.diagnostic(outcome.result!.stdout.trim());
+  assert.equal(f.creates(),1);assert.equal(f.cancels(),1);assert.equal(await f.billing.current(subject),null);
+  assert.equal((await f.pool.query('SELECT * FROM assistant.subscription_invoices')).rowCount,1);
+  assert.equal((await f.pool.query('SELECT * FROM assistant.revoked_auth_sessions')).rowCount,1);
+  assert.equal(f.inputs.length,2);
+  const wire=JSON.stringify(f.inputs);assert(wire.includes('Workflow fixture resume'));assert(wire.includes('image/jpeg'));
+  const metadata=JSON.stringify((await f.pool.query('SELECT * FROM assistant.answer_requests')).rows);
+  assert(!metadata.includes('Workflow fixture resume'));assert(!metadata.includes('image_jpeg'));assert(!metadata.includes('base64'));
+  await assertLedger(f.pool,subject);
+});
 
 test('payment recovery discovers a lost checkout without creating again, and cancellation is durable and scoped',async t=>{
   const f=await subscriptionFixture(t);f.failCreate();assert.equal((await f.checkout()).status,503);
@@ -689,6 +729,24 @@ async function answerFixture(t: TestContext, answerProvider: AnswerProvider = ne
     });
   return { ...setup, requests, active, ask, base: `http://127.0.0.1:${address.port}` };
 }
+
+test('bounded request context is forwarded once, fingerprinted and never stored as profile/image payloads',async t=>{
+  const contexts:unknown[]=[];
+  const f=await answerFixture(t,{async *stream(_question,_signal,context){contexts.push(context);yield 'Fixture contextual answer';}});
+  const send=(key:string,context:unknown)=>fetch(f.base+`/v1/sessions/${f.active.session.id}/answers`,{
+    method:'POST',headers:{authorization:'Bearer local-alice','content-type':'application/json','idempotency-key':key,
+      'x-session-version':String(f.active.session.command_version)},body:JSON.stringify({question:'Fixture question',context})});
+  const first=await send('context-once',{resume:'Private fixture context',job:'Fixture job'});
+  assert.equal(first.status,200);await first.text();assert.equal(contexts.length,1);
+  assert.deepEqual(contexts[0],{resume:'Private fixture context',job:'Fixture job'});
+  assert.equal((await send('context-once',{resume:'Different context'})).status,409);
+  assert.equal((await send('context-too-long',{resume:'x'.repeat(2001)})).status,400);
+  assert.equal((await send('context-unknown',{access_token:'no'})).status,400);
+  assert.equal((await send('context-image-wrong-purpose',{image_jpeg:'bad'})).status,400);
+  assert.equal(contexts.length,1);
+  const rows=JSON.stringify((await f.pool.query('SELECT * FROM assistant.answer_requests')).rows);
+  assert(!rows.includes('Private fixture context'));assert(!rows.includes('Fixture question'));assert(!rows.includes('image_jpeg'));
+});
 
 test('metered answers require ownership/current active version and generate only once per key', async t => {
   let invocations = 0;

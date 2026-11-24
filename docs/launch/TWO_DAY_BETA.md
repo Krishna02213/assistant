@@ -25,11 +25,16 @@ No actual Claude/STT, Razorpay, Google/email, Keychain credential or audio devic
 was exercised. All paid-call switches are still off. The original installed app is
 unchanged. See BETA_DOWNLOAD.md and PAYMENT_MANAGEMENT.md for constraints.
 
-## Day 2 work remaining
+## Day 2 local integration — November 24, 2026
 
-Connect transcript/question detection to answers, integrate reviewed screenshot
-input and relevant profile context into the managed flow, run permission/recovery/
-account-switch and fresh-download journeys, fix blockers and rebuild the final beta.
+Automatic transcript-to-answer coordination, reviewed screenshot upload and opted-in
+profile context are implemented. The compiled Swift joined HTTP fixture journey,
+512 automated checks, fresh-ZIP verification and sample desktop UI checks pass.
+Two cleanup/balance bugs found during integration are fixed. See
+[full evidence and remaining live gates](DAY2_VERIFICATION.md).
+
+## External verification still required
+
 Real Google/email login, Razorpay authorization/renewal/refund and AI/device checks
 need service configuration and explicit paid-call authorization. Without these,
 mark them unverified rather than declaring the full project complete. External

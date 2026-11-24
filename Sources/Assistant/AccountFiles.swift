@@ -75,6 +75,8 @@ struct PreviewAccountFiles {
 
 @MainActor
 final class PreviewAccountDataModel: ObservableObject {
+    @Published var includeInAnswers = false
+    private(set) var ownerKey: String?
     @Published var resume = ""
     @Published var job = ""
     @Published private(set) var saveHistory = false
@@ -85,6 +87,7 @@ final class PreviewAccountDataModel: ObservableObject {
 
     func attach(_ owner: String) -> [PreviewAnswerModel.Record] {
         detach()
+        ownerKey = owner
         guard let files else { return [] }
         do {
             let value = try files.load(owner)
@@ -96,7 +99,7 @@ final class PreviewAccountDataModel: ObservableObject {
             return []
         }
     }
-    func detach() { document = nil; resume = ""; job = ""; saveHistory = false; message = nil }
+    func detach() { document = nil; ownerKey = nil; includeInAnswers = false; resume = ""; job = ""; saveHistory = false; message = nil }
     private func write(_ value: PreviewAccountDocument) -> Bool {
         guard let files else { return false }
         do { try files.save(value); document = value; message = "Saved on this Mac."; return true }

@@ -117,6 +117,7 @@ struct PreviewAnswerByteParser {
 
 @MainActor
 protocol PreviewAnswerService {
+    func streamRequest(_ persona: PreviewPersona, session: PreviewMeterSession, input: String, key: String, purpose: PreviewAIPurpose, request: PreviewRequestContext?) -> AsyncThrowingStream<PreviewAnswerEvent,Error>
     func streamAnswer(_ persona: PreviewPersona, session: PreviewMeterSession, question: String,
                       key: String) -> AsyncThrowingStream<PreviewAnswerEvent, Error>
     func streamAction(_ persona: PreviewPersona, session: PreviewMeterSession, input: String,
@@ -124,6 +125,10 @@ protocol PreviewAnswerService {
 }
 
 extension PreviewAnswerService {
+    func streamRequest(_ persona: PreviewPersona, session: PreviewMeterSession, input: String, key: String, purpose: PreviewAIPurpose, request: PreviewRequestContext?) -> AsyncThrowingStream<PreviewAnswerEvent,Error> {
+        guard request == nil || request!.isEmpty else { return AsyncThrowingStream { $0.finish(throwing:PreviewAnswerError.unavailable) } }
+        return streamAction(persona,session:session,input:input,key:key,purpose:purpose)
+    }
     func streamAction(_ persona: PreviewPersona, session: PreviewMeterSession, input: String,
                       key: String, purpose: PreviewAIPurpose) -> AsyncThrowingStream<PreviewAnswerEvent, Error> {
         if purpose == .answer { return streamAnswer(persona, session: session, question: input, key: key) }
@@ -192,7 +197,7 @@ final class PreviewAnswerModel: ObservableObject {
         selectedAnswer = history.count
     }
 
-    func ask(context: (PreviewPersona, PreviewMeterSession)?, purpose: PreviewAIPurpose = .answer) async {
+    func ask(context: (PreviewPersona, PreviewMeterSession)?, purpose: PreviewAIPurpose = .answer, request: PreviewRequestContext? = nil) async {
         guard !isStreaming else { return }
         guard let (persona, session) = context, session.state == .active, let service else {
             message = "Start or resume a session before asking."
@@ -212,7 +217,7 @@ final class PreviewAnswerModel: ObservableObject {
         let work = Task {
             var began = false
             var completed = false
-            for try await event in service.streamAction(persona, session: session, input: input, key: UUID().uuidString, purpose: purpose) {
+            for try await event in service.streamRequest(persona, session: session, input: input, key: UUID().uuidString, purpose: purpose,request:request) {
                 guard current == self.generation else { return }
                 try Task.checkCancellation()
                 switch event {

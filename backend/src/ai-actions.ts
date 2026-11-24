@@ -1,11 +1,12 @@
 import type { AnswerProvider } from './contracts.ts';
 import { setTimeout } from 'node:timers/promises';
+import type {ProviderContext} from './request-context.ts';
 
 export const actionPurposes = ['classify', 'draft', 'prewarm', 'summary', 'screen'] as const;
 export type ActionPurpose = typeof actionPurposes[number];
 export type AIPurpose = 'answer' | ActionPurpose;
 export interface ActionProvider {
-  stream(purpose: ActionPurpose, input: string, signal: AbortSignal): AsyncIterable<string>;
+  stream(purpose: ActionPurpose, input: string, signal: AbortSignal, context?:ProviderContext): AsyncIterable<string>;
 }
 
 // This adapter is only wired in local-ledger. It does not import an AI SDK,
@@ -31,5 +32,5 @@ export class FakeActionProvider implements ActionProvider {
 }
 
 export function actionAdapter(provider: ActionProvider, purpose: ActionPurpose): AnswerProvider {
-  return { stream: (input, signal) => provider.stream(purpose, input, signal) };
+  return { stream: (input, signal, context) => provider.stream(purpose, input, signal,context) };
 }

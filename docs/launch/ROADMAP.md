@@ -1,5 +1,10 @@
 # Incremental execution roadmap
 
+Day 2 local implementation is now integrated and verified; see
+[Day 2 evidence](DAY2_VERIFICATION.md). Real account/device/provider checks, hosted
+deployment and launch gates remain pending, so the full live project is not claimed
+complete. Historical milestone details follow.
+
 Current accelerated target: [two-day beta](TWO_DAY_BETA.md). The November 24 Day 1
 local code milestone covers download packaging/site, explicit managed text actions
 and test payment management. Day 2 integration and real-service/device verification

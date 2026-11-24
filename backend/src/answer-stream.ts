@@ -4,6 +4,7 @@ import type { AnswerProvider } from './contracts.ts';
 import { BillingError } from './billing.ts';
 import { answerLimits, PostgresAnswerRequests } from './answer-requests.ts';
 import type { AIPurpose } from './ai-actions.ts';
+import type {ProviderContext} from './request-context.ts';
 
 async function nextOrAbort<T>(iterator: AsyncIterator<T>, signal: AbortSignal): Promise<IteratorResult<T>> {
   signal.throwIfAborted();
@@ -22,6 +23,7 @@ export async function streamMeteredAnswer(options: {
   question: string; response: ServerResponse; clientSignal: AbortSignal;
   purpose?: AIPurpose;
   simulated?: boolean;
+  context?:ProviderContext;
 }) {
   const { response, store, userId, sessionId, requestId, authSessionId } = options;
   const abort = new AbortController();
@@ -55,7 +57,7 @@ export async function streamMeteredAnswer(options: {
     await check(); // Recheck after admission, before starting the provider adapter.
     response.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8' });
     await event('started', { request_id: requestId, simulated: options.simulated ?? true, purpose: options.purpose ?? 'answer' });
-    iterator = options.provider.stream(options.question, abort.signal)[Symbol.asyncIterator]();
+    iterator = options.provider.stream(options.question, abort.signal,options.context)[Symbol.asyncIterator]();
     let bytes = 0;
     let chunks = 0;
     while (true) {
