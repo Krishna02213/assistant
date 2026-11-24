@@ -1,5 +1,24 @@
 # Launch work progress
 
+## 2026-11-24 — Day 1 local beta milestone
+
+Completed local website/download/support/privacy content and a real, whitelisted
+Mac preview ZIP with source/architecture metadata and SHA-256. Added test payment
+recovery, durable cancellation, optional full-unused refund debit/reversal and
+native management controls. Added managed explicit classifier/draft/summary/
+readiness/reviewed-screen-text actions under the existing authenticated meter.
+Paid API gates stay off; no actual provider/service/device was exercised.
+
+Verification: 45 backend tests/typecheck, 56 isolated DB tests and 387 native checks.
+Compiled Swift HTTP fixture journeys cover managed actions, checkout recovery and
+cancellation. Website assets and ZIP HTTP/checksum/whitelist/signature checks pass.
+Browser visual QA was unavailable because its access host was down. The installed
+Assistant app hash is unchanged. Local generated artifacts remain ignored; source
+and build scripts are pushed to the private repository.
+
+[Current two-day target and remaining scope](TWO_DAY_BETA.md),
+[download reproduction](BETA_DOWNLOAD.md), [payment limits](PAYMENT_MANAGEMENT.md).
+
 ## 2026-11-23 — Razorpay test checkout and verified invoice grants
 
 Owner selected Razorpay test mode. Added disabled-by-default configuration,

@@ -1,5 +1,9 @@
 # Razorpay test subscription flow — November 23, 2026
 
+November 24 update: cancellation, explicit recovery and a narrow optional test
+refund policy are now implemented. See PAYMENT_MANAGEMENT.md; the limitations
+listed at the end below describe the earlier checkout milestone.
+
 Owner selected Razorpay test mode. Native checkout controls and backend payment-to-
 minutes processing are implemented and fixture-tested. No Razorpay API, hosted
 checkout, payment, notification, Claude or transcription call was made. This is

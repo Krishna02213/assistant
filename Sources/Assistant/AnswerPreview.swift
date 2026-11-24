@@ -137,6 +137,7 @@ final class PreviewAnswerModel: ObservableObject {
         let question: String
         let text: String
         var purpose: PreviewAIPurpose? = nil // Missing in existing saved files means answer.
+        var simulated: Bool? = nil
     }
     // Visible history is capped at 20 answers. Persistence uses explicit completion callbacks.
     @Published private(set) var history: [Record] = []
@@ -144,6 +145,7 @@ final class PreviewAnswerModel: ObservableObject {
     @Published var question = ""
     @Published var purpose: PreviewAIPurpose = .answer
     @Published private(set) var submittedPurpose: PreviewAIPurpose = .answer
+    @Published private(set) var submittedSimulated = true
     @Published private(set) var submittedQuestion = ""
     @Published private(set) var text = ""
     @Published private(set) var isStreaming = false
@@ -162,11 +164,11 @@ final class PreviewAnswerModel: ObservableObject {
             let record = history[selectedAnswer]
             let kind = record.purpose ?? .answer
             return AnswerCard(question: kind == .answer ? record.question : "\(kind.title) · \(record.question)",
-                              text: kind.display(record.text, streaming: false), isStreaming: false)
+                              text: kind.display(record.text, streaming: false, simulated: record.simulated ?? true), isStreaming: false)
         }
         guard !submittedQuestion.isEmpty else { return nil }
         return AnswerCard(question: submittedPurpose == .answer ? submittedQuestion : "\(submittedPurpose.title) · \(submittedQuestion)",
-                          text: submittedPurpose.display(text, streaming: isStreaming), isStreaming: isStreaming)
+                          text: submittedPurpose.display(text, streaming: isStreaming, simulated: submittedSimulated), isStreaming: isStreaming)
     }
     func previous() { selectedAnswer = max(0, selectedAnswer - 1) }
     func next() { selectedAnswer = min(max(0, answerCount - 1), selectedAnswer + 1) }
@@ -186,7 +188,7 @@ final class PreviewAnswerModel: ObservableObject {
         let bounded = Array(records.suffix(20))
         guard let latest = bounded.last else { return }
         history = Array(bounded.dropLast()); submittedQuestion = latest.question; text = latest.text
-        submittedPurpose = latest.purpose ?? .answer
+        submittedPurpose = latest.purpose ?? .answer; submittedSimulated = latest.simulated ?? true
         selectedAnswer = history.count
     }
 
@@ -199,14 +201,14 @@ final class PreviewAnswerModel: ObservableObject {
         let input = question.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !input.isEmpty, input.utf16.count <= 4000 else { message = "Enter up to 4,000 UTF-16 text units."; return }
         if !submittedQuestion.isEmpty {
-            history.append(Record(question: submittedQuestion, text: text, purpose: submittedPurpose))
+            history.append(Record(question: submittedQuestion, text: text, purpose: submittedPurpose, simulated: submittedSimulated))
             if history.count > 19 { history.removeFirst(history.count - 19) }
         }
         selectedAnswer = history.count
         generation += 1
         let current = generation
         text = ""; submittedQuestion = input; message = nil; isStreaming = true
-        submittedPurpose = purpose
+        submittedPurpose = purpose; submittedSimulated = !persona.isManaged
         let work = Task {
             var began = false
             var completed = false
@@ -227,13 +229,13 @@ final class PreviewAnswerModel: ObservableObject {
                 }
             }
             guard completed else { throw PreviewAnswerError.invalidResponse }
-            do { try purpose.validateOutput(self.text) } catch { throw PreviewAnswerError.invalidResponse }
+            do { try purpose.validateOutput(self.text, simulated: !persona.isManaged) } catch { throw PreviewAnswerError.invalidResponse }
         }
         task = work
         defer { if generation == current { isStreaming = false; task = nil } }
         do {
             try await work.value
-            if generation == current && purpose.savesResponse { onCompleted?(Record(question: input, text: text, purpose: purpose)) }
+            if generation == current && purpose.savesResponse { onCompleted?(Record(question: input, text: text, purpose: purpose, simulated: !persona.isManaged)) }
         }
         catch {
             guard generation == current else { return }
@@ -251,7 +253,7 @@ final class PreviewAnswerModel: ObservableObject {
         generation += 1; task?.cancel(); task = nil; isStreaming = false
         question = ""; submittedQuestion = ""; text = ""; message = nil
         history = []; selectedAnswer = 0
-        purpose = .answer; submittedPurpose = .answer
+        purpose = .answer; submittedPurpose = .answer; submittedSimulated = true
         if notify { onClear?() }
     }
 }

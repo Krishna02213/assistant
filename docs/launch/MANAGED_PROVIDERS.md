@@ -1,5 +1,12 @@
 # Backend provider adapters
 
+November 24 update: managed explicit classification, drafts, summaries, readiness
+and reviewed screen-text actions now use purpose-specific bounded prompts and the
+shared session admission. Structured classifier/readiness output is validated.
+Native action choices appear only with `managed_actions:true`. All paid-call gates
+remain off. There is still no image upload, automatic transcript-to-answer flow or
+profile-context integration in these adapters. See TWO_DAY_BETA.md.
+
 Implemented on November 22, 2026. Configuration-ready code only; no paid requests
 have been made. As of November 23, native managed-account metering/provider controls
 are integrated and fixture-tested (MANAGED_NATIVE_SESSION.md); they remain disabled

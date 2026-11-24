@@ -1,0 +1,47 @@
+# Local website and downloadable beta
+
+The buildless website lives in `website/`; no hosting was registered or published.
+It provides the product introduction, membership status, download, setup/support
+and development privacy notes. Pricing is unconfigured and no live checkout or
+tracking is added. Illustrative interface content is labeled as such.
+
+Build and serve from the repository root:
+
+```sh
+bash scripts/build-account-preview.sh
+python3 scripts/package-beta.py
+node scripts/build-website.mjs
+node scripts/serve-website.mjs
+```
+
+Open `http://127.0.0.1:4173`. `ASSISTANT_WEBSITE_PORT` selects another local port.
+The server binds loopback, restricts serving to its output tree, blocks writes and
+sets a local-only content policy. It does not expose the backend or payment keys.
+`python3 scripts/verify-beta.py --http` checks the package and served download.
+
+`build/beta/Assistant-beta-macos-arm64.zip` is produced on the current Apple silicon
+machine; Intel filenames are generated only when an Intel binary is actually built.
+The package contains exactly six files: the preview executable, Info.plist, icon,
+code signature, public release metadata and START HERE note. It does not copy source,
+environment variables, extended attributes, credentials, personal files or caches.
+It verifies the preview bundle identifier before packaging and re-signs that copy
+ad hoc. It never installs/replaces the user's original Assistant.app.
+
+The separate development app is **not notarized** and needs the local backend.
+The page states this before download and links setup notes. It is not a standalone
+public customer release. Do not bypass macOS protections; request a properly signed
+build when required. macOS 14.2 is the declared minimum, not a completed compatibility
+matrix. No Intel or alternate-OS runtime verification is claimed.
+
+The external manifest records architecture, version, source revision, dirty-source
+status, local-backend requirement, signing state, exact size and SHA-256. Rebuild the
+package after committing to record a clean source revision. The manifest inside the
+ZIP has source metadata only; it cannot include the ZIP's own checksum. Generated
+packages and website output stay in ignored `build/` and `dist/`; GitHub contains
+source and reproducible packaging, not credentials or binary release uploads.
+
+Verified locally: pages/assets return 200, download bytes match SHA-256, the exact
+package whitelist/executable bit match, and the extracted app passes codesign.
+JavaScript syntax checks passed. Browser visual/responsive QA could not run because
+the browser access host was unavailable. Responsive styles and reduced-motion/focus
+rules are present, but this is not a claim of browser-rendered visual verification.

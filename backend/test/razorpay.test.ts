@@ -53,6 +53,20 @@ test('Razorpay charge verification retrieves fixed subscription/payment/invoice 
   assert.equal(result.invoice.id,'inv_fixture');
   assert.deepEqual(paths.sort(),['https://api.razorpay.com/v1/subscriptions/sub_fixture','https://api.razorpay.com/v1/payments/pay_fixture','https://api.razorpay.com/v1/invoices/inv_fixture'].sort());
 });
+
+test('payment management uses fixed recovery/cancel/refund endpoints and validates request ownership metadata',async()=>{
+  const calls:string[]=[];
+  const adapter=gateway(async(url,init)=>{
+    const path=String(url);calls.push(path);assert.equal(init?.redirect,'error');
+    if(path.endsWith('/cancel')){assert.deepEqual(JSON.parse(String(init?.body)),{cancel_at_cycle_end:false});return Response.json({id:'sub_fixture',status:'cancelled'});}
+    if(path.endsWith('/refund')){const body=JSON.parse(String(init?.body));assert.equal(body.amount,12345);assert.equal(body.notes.assistant_refund_id,order.id);return Response.json({id:'rfnd_fixture'});}
+    if(path.includes('/refunds?'))return Response.json({items:[{id:'rfnd_fixture',receipt:order.id,notes:{assistant_refund_id:order.id}}]});
+    return Response.json({items:[{id:'sub_fixture',notes:{assistant_checkout_id:order.id}}]});
+  });
+  assert.equal((await adapter.recover(order))?.id,'sub_fixture');await adapter.cancel('sub_fixture');
+  await adapter.refund('pay_fixture',12345,order.id);assert.equal((await adapter.refundStatus('pay_fixture',order.id))?.id,'rfnd_fixture');
+  assert(calls.every(value=>value.startsWith('https://api.razorpay.com/v1/')));
+});
 test('Razorpay adapter bounds responses and sanitizes errors without retrying a create request',async()=>{
   for(const mode of ['failure','oversized','malformed']){
     let calls=0;

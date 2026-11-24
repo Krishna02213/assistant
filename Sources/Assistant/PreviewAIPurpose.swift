@@ -18,19 +18,24 @@ enum PreviewAIPurpose: String, CaseIterable, Codable, Identifiable {
         "v1/sessions/\(sessionID)/" + (self == .answer ? "answers" : "actions/\(rawValue)")
     }
     var inputField: String { self == .answer ? "question" : "input" }
-    func validateOutput(_ text: String) throws {
+    func validateOutput(_ text: String, simulated: Bool = true) throws {
         if self == .classify {
             struct Result: Decodable { let verdict: String; let simulated: Bool }
             let result = try JSONDecoder().decode(Result.self, from: Data(text.utf8))
-            guard result.simulated, result.verdict == "uncertain" else { throw PreviewAnswerError.invalidResponse }
+            guard result.simulated == simulated, (simulated ? result.verdict == "uncertain" : ["answer", "ignore", "uncertain"].contains(result.verdict)) else { throw PreviewAnswerError.invalidResponse }
         } else if self == .prewarm {
             struct Result: Decodable { let status: String; let provider_ready: Bool }
             let result = try JSONDecoder().decode(Result.self, from: Data(text.utf8))
-            guard result.status == "simulated_only", !result.provider_ready else { throw PreviewAnswerError.invalidResponse }
+            guard (simulated ? result.status == "simulated_only" && !result.provider_ready : result.status == "ready" && result.provider_ready) else { throw PreviewAnswerError.invalidResponse }
         }
     }
-    func display(_ text: String, streaming: Bool) -> String {
+    func display(_ text: String, streaming: Bool, simulated: Bool = true) -> String {
         guard !savesResponse else { return text }
+        if !simulated {
+            if streaming { return "Receiving provider result…" }
+            guard (try? validateOutput(text, simulated:false)) != nil else { return "Provider result not verified." }
+            return self == .classify ? "Classification: " + text + ". No automatic answer was triggered." : "Provider readiness check completed."
+        }
         if streaming { return "Receiving simulated \(title.lowercased()) result…" }
         guard (try? validateOutput(text)) != nil else { return "Simulated result not verified." }
         return self == .classify ? "Simulated classification: uncertain. No automatic answer was triggered." :

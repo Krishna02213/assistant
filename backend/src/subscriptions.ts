@@ -23,8 +23,96 @@ export class PostgresSubscriptions {
   async current(user:string){
     const row=(await this.pool.query<CheckoutRecord>('SELECT * FROM assistant.subscription_checkouts WHERE user_id=$1',[user])).rows[0];
     // Existing accounts see the exact purchased plan snapshot after config changes.
-    return {...this.view(row),...(row?{plan:{plan_id:row.plan_id,amount:row.amount,currency:row.currency,
+    const invoices=(await this.pool.query(`SELECT i.invoice_id,i.included_seconds,r.state AS refund_state
+      FROM assistant.subscription_invoices i JOIN assistant.subscription_checkouts c ON c.id=i.checkout_id
+      LEFT JOIN assistant.subscription_refunds r ON r.invoice_id=i.invoice_id WHERE c.user_id=$1 ORDER BY i.billing_start DESC LIMIT 120`,[user])).rows;
+    return {...this.view(row),management:{available:!!this.config.gateway.recover&&!!this.config.gateway.cancel,
+      refund_available:this.config.refundsEnabled===true,provider_status:row?.provider_status??null,cancel_state:row?.cancel_state??'none',invoices},...(row?{plan:{plan_id:row.plan_id,amount:row.amount,currency:row.currency,
       included_seconds:row.included_seconds,total_count:row.total_count,interval:'monthly',rollover:'accumulate'}}:{})};
+  }
+  async recover(user:string,session?:string){
+    if(!this.config.gateway.recover)throw new PaymentError(503,'payment_management_unavailable');
+    const order=await this.transaction(async client=>{await this.owner(client,user,session);
+      return (await client.query<CheckoutRecord>('SELECT * FROM assistant.subscription_checkouts WHERE user_id=$1',[user])).rows[0];});
+    if(!order)return this.current(user);
+    const value=await this.config.gateway.recover(order);
+    if(value){
+      const id=resourceID(value.id,'sub');
+      if(value.entity!=='subscription'||value.plan_id!==order.plan_id||value.quantity!==1||value.total_count!==order.total_count||
+         record(value.notes).assistant_checkout_id!==order.id||(order.provider_subscription&&order.provider_subscription!==id)||
+         !['created','authenticated','active','pending','halted','cancelled','completed','expired','paused'].includes(String(value.status)))throw new PaymentError(422,'subscription_conflict');
+      let url:string|null=null;try{if(value.short_url)url=checkoutURL(value.short_url);}catch{/* Recovery must not expose an untrusted redirect. */}
+      await this.transaction(async client=>{await this.owner(client,user,session);
+        await client.query(`UPDATE assistant.subscription_checkouts SET provider_subscription=$2,provider_status=$3,
+          cancel_state=CASE WHEN $3='cancelled' THEN 'confirmed' ELSE cancel_state END,
+          checkout_url=coalesce($4,checkout_url),state=CASE WHEN state='creating' AND $4::text IS NOT NULL THEN 'checkout_open' ELSE state END
+          WHERE id=$1 AND (provider_subscription IS NULL OR provider_subscription=$2)`,[order.id,id,value.status,url]);});
+    }
+    const pending=(await this.pool.query("SELECT * FROM assistant.subscription_refunds WHERE user_id=$1 AND state IN ('requested','pending')",[user])).rows;
+    if(this.config.gateway.refundStatus)for(const refund of pending){
+      const status=await this.config.gateway.refundStatus(refund.payment_id,refund.id);
+      if(status)await this.settleRefund(user,refund.id,status,session);
+    }
+    return this.current(user);
+  }
+  async cancel(user:string,session?:string){
+    if(!this.config.gateway.cancel)throw new PaymentError(503,'payment_management_unavailable');
+    const decision=await this.transaction(async client=>{
+      await this.owner(client,user,session);
+      const order=(await client.query<CheckoutRecord>('SELECT * FROM assistant.subscription_checkouts WHERE user_id=$1 FOR UPDATE',[user])).rows[0];
+      if(!order?.provider_subscription)throw new PaymentError(409,'checkout_needs_recovery');
+      if(order.cancel_state==='none')await client.query("UPDATE assistant.subscription_checkouts SET cancel_state='requested' WHERE id=$1",[order.id]);
+      return {order,call:order.cancel_state==='none'};
+    });
+    if(decision.call){
+      try{const result=await this.config.gateway.cancel(decision.order.provider_subscription!);
+        if(result.id!==decision.order.provider_subscription||result.status!=='cancelled')throw new Error();
+        await this.transaction(async client=>{await this.owner(client,user,session);await client.query("UPDATE assistant.subscription_checkouts SET cancel_state='confirmed',provider_status='cancelled' WHERE id=$1",[decision.order.id]);});
+      }catch{throw new PaymentError(503,'payment_recovery_required');}
+    }
+    return this.current(user);
+  }
+  async refund(user:string,invoiceID:string,session?:string){
+    if(!this.config.refundsEnabled||!this.config.gateway.refund)throw new PaymentError(503,'test_refund_policy_unconfigured');
+    resourceID(invoiceID,'inv');
+    const decision=await this.transaction(async client=>{
+      await this.owner(client,user,session);
+      const invoice=(await client.query(`SELECT i.*,c.amount,c.currency FROM assistant.subscription_invoices i
+        JOIN assistant.subscription_checkouts c ON c.id=i.checkout_id WHERE i.invoice_id=$1 AND c.user_id=$2`,[invoiceID,user])).rows[0];
+      if(!invoice)throw new PaymentError(404,'invoice_not_found');
+      const old=(await client.query('SELECT id FROM assistant.subscription_refunds WHERE invoice_id=$1',[invoiceID])).rows[0];
+      if(old)return {id:old.id,invoice,call:false};
+      const wallet=(await client.query('SELECT available_seconds FROM assistant.wallets WHERE user_id=$1 FOR UPDATE',[user])).rows[0];
+      if((await client.query("SELECT 1 FROM assistant.billing_sessions WHERE user_id=$1 AND state IN ('preparing','active','paused')",[user])).rowCount||
+        !wallet||wallet.available_seconds<invoice.included_seconds)throw new PaymentError(409,'refund_requires_unused_minutes');
+      const row=await client.query(`INSERT INTO assistant.subscription_refunds(invoice_id,user_id,payment_id,amount,currency,seconds)
+        VALUES($1,$2,$3,$4,$5,$6) RETURNING id`,[invoiceID,user,invoice.payment_id,invoice.amount,invoice.currency,invoice.included_seconds]);
+      const id=row.rows[0].id;
+      await client.query(`INSERT INTO assistant.credit_ledger(user_id,kind,available_delta,reserved_delta,reference)
+        VALUES($1,'refund',$2,0,$3)`,[user,-invoice.included_seconds,'refund/debit/'+id]);
+      return {id,invoice,call:true};
+    });
+    if(decision.call){
+      try{const value=await this.config.gateway.refund(decision.invoice.payment_id,decision.invoice.amount,decision.id);
+        await this.settleRefund(user,decision.id,value,session);
+      }catch{throw new PaymentError(503,'payment_recovery_required');}
+    }
+    return this.current(user);
+  }
+  private async settleRefund(user:string,id:string,value:Record<string,unknown>,session?:string){
+    const providerID=resourceID(value.id,'rfnd');
+    return this.transaction(async client=>{
+      await this.owner(client,user,session);
+      await client.query('SELECT user_id FROM assistant.wallets WHERE user_id=$1 FOR UPDATE',[user]);
+      const row=(await client.query('SELECT * FROM assistant.subscription_refunds WHERE id=$1 AND user_id=$2 FOR UPDATE',[id,user])).rows[0];
+      if(!row||value.entity!=='refund'||value.payment_id!==row.payment_id||value.amount!==row.amount||value.currency!==row.currency||
+        value.receipt!==id||record(value.notes).assistant_refund_id!==id||!['pending','processed','failed'].includes(String(value.status))||
+        (row.provider_refund&&row.provider_refund!==providerID))throw new PaymentError(422,'refund_conflict');
+      if(['processed','failed'].includes(row.state)){if(row.state!==value.status)throw new PaymentError(409,'refund_conflict');return;}
+      if(value.status==='failed')await client.query(`INSERT INTO assistant.credit_ledger(user_id,kind,available_delta,reserved_delta,reference)
+        VALUES($1,'refund_reversal',$2,0,$3)`,[user,row.seconds,'refund/reversal/'+id]);
+      await client.query('UPDATE assistant.subscription_refunds SET state=$2,provider_refund=$3 WHERE id=$1',[id,value.status,providerID]);
+    });
   }
   async checkout(user:string,key:string,session?:string){
     if(!/^[A-Za-z0-9._:-]{8,128}$/.test(key))throw new PaymentError(400,'invalid_idempotency_key');

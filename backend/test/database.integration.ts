@@ -21,18 +21,19 @@ import { FakeActionProvider, actionPurposes } from '../src/ai-actions.ts';
 import type { ActionProvider } from '../src/ai-actions.ts';
 import { FakeAudioProvider, PostgresAudioRelay } from '../src/audio-relay.ts';
 import type { AudioProvider } from '../src/audio-relay.ts';
-import { ClaudeAnswerProvider, DeepgramAudioProvider } from '../src/managed-providers.ts';
+import { ClaudeAnswerProvider, ClaudeActionProvider, DeepgramAudioProvider } from '../src/managed-providers.ts';
 import { PostgresSubscriptions } from '../src/subscriptions.ts';
 import type { CheckoutRecord } from '../src/razorpay.ts';
 
 const migrationNames = ['001_accounts_wallets.sql','002_auth_sessions.sql','003_credit_sessions.sql',
-  '004_wallet_projection_guard.sql','005_session_command_version.sql','006_answer_requests.sql','007_ai_action_purposes.sql','008_audio_requests.sql','009_subscription_payments.sql'];
+  '004_wallet_projection_guard.sql','005_session_command_version.sql','006_answer_requests.sql','007_ai_action_purposes.sql','008_audio_requests.sql','009_subscription_payments.sql','010_payment_management.sql'];
 
 async function subscriptionFixture(t:TestContext){
   const pool=await database(t);await migrate(pool);
   const accounts=new PostgresAccounts(pool),billing=new PostgresBilling(pool);
   const identity=await provider().verify(await token());assert(identity);await accounts.provision(identity);
-  let order:CheckoutRecord|undefined,creates=0,lookups=0,failCreate=false;
+  let order:CheckoutRecord|undefined,creates=0,lookups=0,failCreate=false,cancels=0,refundCalls=0;
+  let refundResult:Record<string,unknown>|null=null,failRefund=false,refundState='processed';
   const secret='fixture-webhook-secret';
   const start=1_700_000_000,period=30*86400;
   const resources=(cycle=0)=>{
@@ -44,9 +45,14 @@ async function subscriptionFixture(t:TestContext){
   };
   let mutate:(data:ReturnType<typeof resources>)=>void=()=>{};
   const subscriptions=new PostgresSubscriptions(pool,{plan:{plan_id:'plan_fixture',amount:12345,currency:'INR',included_seconds:600,total_count:12},
-    webhookSecret:secret,accountID:'acc_fixture',gateway:{async create(value){creates++;order=value;
+    webhookSecret:secret,accountID:'acc_fixture',refundsEnabled:true,gateway:{async create(value){creates++;order=value;
       if(failCreate)throw new Error('private-provider-secret');return {id:'sub_fixture',url:'https://rzp.io/rzp/fixture'};},
-    async charge(_subscription,payment){lookups++;const result=resources(Number(payment.replace('pay_cycle','')));mutate(result);return result;}}});
+    async charge(_subscription,payment){lookups++;const result=resources(Number(payment.replace('pay_cycle','')));mutate(result);return result;},
+    async recover(){if(!order)return null;return {...resources().subscription,status:cancels?'cancelled':'active',short_url:'https://rzp.io/rzp/fixture'};},
+    async cancel(id){cancels++;return {id,status:'cancelled'};},
+    async refund(payment,amount,id){refundCalls++;refundResult={id:'rfnd_fixture',entity:'refund',payment_id:payment,amount,currency:'INR',receipt:id,notes:{assistant_refund_id:id},status:refundState};
+      if(failRefund)throw new Error('unknown-create');return refundResult;},
+    async refundStatus(){return refundResult?{...refundResult,status:refundState}:null;}}});
   const server=createLocalServer({identity:provider(),accounts,auth:accounts,billing,subscriptions,now:Date.now,
     answers:{async *stream(){throw new Error('must never call AI');}}});
   await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));
@@ -64,8 +70,53 @@ async function subscriptionFixture(t:TestContext){
   const webhook=(value:ReturnType<typeof event>)=>request('/v1/payments/webhook',{method:'POST',headers:{'content-type':'application/json',
     'x-razorpay-event-id':value.id,'x-razorpay-signature':value.signature,authorization:''},body:value.raw});
   return {pool,billing,accounts,subscriptions,request,checkout,event,webhook,jwt,base:`http://127.0.0.1:${address.port}`,creates:()=>creates,lookups:()=>lookups,
-    failCreate:()=>{failCreate=true;},mutate:(value:typeof mutate)=>{mutate=value;}};
+    failCreate:()=>{failCreate=true;},mutate:(value:typeof mutate)=>{mutate=value;},cancels:()=>cancels,refundCalls:()=>refundCalls,
+    failRefund:()=>{failRefund=true;},refundState:(value:string)=>{refundState=value;}};
 }
+
+test('payment recovery discovers a lost checkout without creating again, and cancellation is durable and scoped',async t=>{
+  const f=await subscriptionFixture(t);f.failCreate();assert.equal((await f.checkout()).status,503);
+  const recovered=await f.request('/v1/subscription/recover',{method:'POST'});assert.equal(recovered.status,200);
+  assert.equal((await recovered.json()).checkout.url,'https://rzp.io/rzp/fixture');assert.equal(f.creates(),1);
+  const cancel=()=>f.request('/v1/subscription/cancel',{method:'POST'});
+  for(const response of await Promise.all([cancel(),cancel()]))assert.equal(response.status,200);
+  assert.equal(f.cancels(),1);assert.equal((await f.subscriptions.current(subject)).management.cancel_state,'confirmed');
+  await assert.rejects(f.subscriptions.cancel('other-account'),/account_disabled/);
+  assert.equal((await f.accounts.getWallet(subject))?.available_seconds,0);
+});
+
+test('full unused test refund removes invoice minutes once, never changes reserved time and cannot be replayed',async t=>{
+  const f=await subscriptionFixture(t);await f.checkout();await f.webhook(f.event());
+  const refund=()=>f.request('/v1/subscription/refund/inv_cycle0',{method:'POST'});
+  for(const response of await Promise.all([refund(),refund()]))assert.equal(response.status,200);
+  assert.equal(f.refundCalls(),1);assert.equal((await f.accounts.getWallet(subject))?.available_seconds,0);
+  assert.equal((await f.subscriptions.current(subject)).management.invoices[0].refund_state,'processed');
+  assert.equal((await refund()).status,200);assert.equal(f.refundCalls(),1);
+  await assertLedger(f.pool,subject);
+});
+
+test('uncertain refund keeps minutes removed; explicit recovery settles success or reverses a definitive failure once',async t=>{
+  const f=await subscriptionFixture(t);await f.checkout();await f.webhook(f.event());f.failRefund();
+  const response=await f.request('/v1/subscription/refund/inv_cycle0',{method:'POST'});assert.equal(response.status,503);
+  assert.equal((await f.accounts.getWallet(subject))?.available_seconds,0);
+  assert.equal((await f.request('/v1/subscription/refund/inv_cycle0',{method:'POST'})).status,200);assert.equal(f.refundCalls(),1);
+  f.refundState('failed');
+  for(let i=0;i<2;i++)assert.equal((await f.request('/v1/subscription/recover',{method:'POST'})).status,200);
+  assert.equal((await f.accounts.getWallet(subject))?.available_seconds,600);assert.equal(f.refundCalls(),1);
+  assert.equal((await f.pool.query("SELECT * FROM assistant.credit_ledger WHERE kind='refund_reversal'")).rowCount,1);
+  await assertLedger(f.pool,subject);
+});
+
+test('refund requires ownership, the full unused allowance and no preparing/active/paused session',async t=>{
+  const f=await subscriptionFixture(t);await f.checkout();await f.webhook(f.event());
+  assert.equal((await f.request('/v1/subscription/refund/inv_other',{method:'POST'})).status,404);
+  const prepared=await f.billing.prepare(subject,'refund-prepare',sessionId);
+  assert.equal((await f.request('/v1/subscription/refund/inv_cycle0',{method:'POST'})).status,409);
+  await f.billing.act(subject,prepared.session.id,'stop','refund-stop',sessionId);
+  await f.pool.query(`INSERT INTO assistant.credit_ledger(user_id,kind,available_delta,reserved_delta,reference) VALUES($1,'refund',-1,0,'refund-fixture-spent')`,[subject]);
+  assert.equal((await f.request('/v1/subscription/refund/inv_cycle0',{method:'POST'})).status,409);assert.equal(f.refundCalls(),0);
+  await assertLedger(f.pool,subject);
+});
 
 test('subscription checkout requires signed ownership, server prices and a stable key; creation alone grants nothing',async t=>{
   const f=await subscriptionFixture(t);
@@ -911,7 +962,14 @@ test('managed adapters require signed metered ownership and label successful out
   const audioProvider=new DeepgramAudioProvider({apiKey:'fixture-provider-key',model:'fixture',authorized:true,fetcher:async()=>{
     calls++;return Response.json({results:{channels:[{alternatives:[{transcript:''}]}]}});
   }});
-  const server=createLocalServer({identity:provider(),accounts,auth:accounts,billing,now:Date.now,answers,audioProvider,
+  const actions=new ClaudeActionProvider({apiKey:'fixture-provider-key',model:'fixture',authorized:true,fetcher:async(_url,init)=>{
+    calls++;const body=JSON.parse(String(init?.body));const prompt=String(body.system);
+    const output=prompt.startsWith('Classify')?'{"verdict":"answer"}':prompt.includes('readiness check')?'{"ready":true}':'Fixture action';
+    const event=(type:string,extra:object={})=>`event: ${type}\ndata: ${JSON.stringify({type,...extra})}\n\n`;
+    return new Response(event('message_start')+event('content_block_delta',{delta:{type:'text_delta',text:output}})+
+      event('message_delta',{delta:{stop_reason:'end_turn'}})+event('message_stop'),{headers:{'content-type':'text/event-stream'}});
+  }});
+  const server=createLocalServer({identity:provider(),accounts,auth:accounts,billing,now:Date.now,answers,audioProvider,actions,
     providerMode:'managed',answerRequests:new PostgresAnswerRequests(pool,billing),audioRelay:new PostgresAudioRelay(pool,billing)});
   await new Promise<void>(resolve=>server.listen(0,'127.0.0.1',resolve));
   t.after(()=>new Promise<void>(resolve=>{server.close(()=>resolve());server.closeAllConnections();}));
@@ -946,13 +1004,14 @@ test('managed adapters require signed metered ownership and label successful out
   await billing.act(subject,active.session.id,'stop','managed-stop',sessionId);
   // Optional real Swift HTTP client check; upstream identity and AI are still fixtures.
   if(process.env.ASSISTANT_NATIVE_SMOKE_BINARY){
+    const beforeNative=calls;
     const result=await promisify(execFile)(process.env.ASSISTANT_NATIVE_SMOKE_BINARY,['--managed-session-smoke'],{
       timeout:15_000,maxBuffer:16_384,env:{PATH:process.env.PATH,
         ASSISTANT_MANAGED_FIXTURE:'true',ASSISTANT_MANAGED_FIXTURE_TOKEN:jwt,
         ASSISTANT_PREVIEW_BACKEND_URL:`http://127.0.0.1:${address.port}`},
     });
     assert.match(result.stdout,/Managed native HTTP smoke passed/);
-    assert.equal(calls,4);
+    assert.equal(calls,beforeNative+7);
     assert.equal(await billing.current(subject,sessionId),null);
     t.diagnostic(result.stdout.trim());
   }

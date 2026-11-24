@@ -186,6 +186,14 @@ enum ManagedSessionTests {
                     }
                 }
                 guard completed && text == "Fixture answer" else { throw PreviewAnswerError.invalidResponse }
+                guard loaded.managedActions else { throw PreviewAnswerError.invalidResponse }
+                let actions = PreviewAnswerModel(service:client)
+                for purpose in PreviewAIPurpose.allCases where purpose != .answer {
+                    actions.question = "Explicit managed action fixture"
+                    await actions.ask(context:meter.activeAnswerContext,purpose:purpose)
+                    guard actions.message == nil, !actions.text.isEmpty else { throw PreviewAnswerError.invalidResponse }
+                }
+                actions.clear(notify:false)
                 await meter.act(.pause)
                 guard meter.snapshot?.session.state == .paused && meter.activeAnswerContext == nil else { throw PreviewAnswerError.inactive }
                 await meter.act(.resume)

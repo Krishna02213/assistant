@@ -1,5 +1,10 @@
 # Incremental execution roadmap
 
+Current accelerated target: [two-day beta](TWO_DAY_BETA.md). The November 24 Day 1
+local code milestone covers download packaging/site, explicit managed text actions
+and test payment management. Day 2 integration and real-service/device verification
+remain. Earlier targets and evidence below are historical.
+
 ## Current target: three-day functional beta, public launch deferred
 
 Owner approved the three-day beta plan on 2026-11-22 and excluded public launch.

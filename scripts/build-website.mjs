@@ -1,0 +1,14 @@
+import {readFile,mkdir,copyFile,rm} from 'node:fs/promises';
+import {fileURLToPath} from 'node:url';
+import {join} from 'node:path';
+import {createHash} from 'node:crypto';
+const root=fileURLToPath(new URL('../',import.meta.url));
+const release=JSON.parse(await readFile(join(root,'build/beta/release.json'),'utf8'));
+if(release.schema!==1||!/^Assistant-beta-macos-(arm64|x86_64)\.zip$/.test(release.filename)||release.notarized!==false||release.requires_local_backend!==true)throw Error('Prepare the separate beta package first.');
+const artifact=await readFile(join(root,'build/beta',release.filename));
+if(artifact.length!==release.bytes||createHash('sha256').update(artifact).digest('hex')!==release.sha256)throw Error('Beta package does not match its manifest.');
+const destination=join(root,'dist/website');await rm(destination,{recursive:true,force:true});await mkdir(join(destination,'downloads'),{recursive:true});
+for(const name of ['index.html','style.css','site.js','support.html','privacy.html'])await copyFile(join(root,'website',name),join(destination,name));
+await copyFile(join(root,'build/beta/release.json'),join(destination,'release.json'));
+await copyFile(join(root,'build/beta',release.filename),join(destination,'downloads',release.filename));
+console.log('Prepared local website: '+destination);

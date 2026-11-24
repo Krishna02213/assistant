@@ -49,6 +49,7 @@ struct PreviewAccountSnapshot: Equatable {
     let wallet: PreviewWallet
     var meteringAvailable = false
     var managedAI = false
+    var managedActions = false
     var subscriptionCheckout = false
 }
 
@@ -86,6 +87,7 @@ final class PreviewBackendClient: PreviewAccountService, PreviewAnswerService {
     private let baseURL: URL
     private let session: URLSession
     let managedMode: Bool
+    private var managedActionOwner: String?
 
     static func validate(_ value: String) throws -> URL {
         guard let parts = URLComponents(string: value), parts.scheme == "http", parts.host == "127.0.0.1",
@@ -134,7 +136,7 @@ final class PreviewBackendClient: PreviewAccountService, PreviewAnswerService {
 
     func load(_ persona: PreviewPersona) async throws -> PreviewAccountSnapshot {
         struct Me: Decodable {
-            struct Capabilities: Decodable { let paid_sessions: Bool; let managed_ai: Bool?; let metered_sessions: Bool?; let subscription_checkout: String? }
+            struct Capabilities: Decodable { let paid_sessions: Bool; let managed_ai: Bool?; let managed_actions: Bool?; let metered_sessions: Bool?; let subscription_checkout: String? }
             let account: PreviewAccount
             let mode: String
             let capabilities: Capabilities
@@ -156,7 +158,8 @@ final class PreviewBackendClient: PreviewAccountService, PreviewAnswerService {
         }
         let managedAI = managedMode && me.capabilities.managed_ai == true && me.capabilities.metered_sessions == true
         guard !managedMode || me.capabilities.managed_ai != true || managedAI else { throw PreviewAccountError.response }
-        return PreviewAccountSnapshot(account: me.account, wallet: wallet, meteringAvailable: me.mode == "local-ledger" || managedAI, managedAI: managedAI,
+        managedActionOwner = managedAI && me.capabilities.managed_actions == true ? persona.storageKey : nil
+        return PreviewAccountSnapshot(account: me.account, wallet: wallet, meteringAvailable: me.mode == "local-ledger" || managedAI, managedAI: managedAI, managedActions: managedActionOwner != nil,
                                       subscriptionCheckout: managedMode && me.capabilities.subscription_checkout == "razorpay_test")
     }
 
@@ -172,7 +175,7 @@ final class PreviewBackendClient: PreviewAccountService, PreviewAnswerService {
                 do {
                     guard UUID(uuidString: meter.id) != nil, meter.user_id == persona.rawValue,
                           meter.state == .active, persona.isManaged == self.managedMode,
-                          !self.managedMode || purpose == .answer else { throw PreviewAnswerError.inactive }
+                          !self.managedMode || purpose == .answer || self.managedActionOwner == persona.storageKey else { throw PreviewAnswerError.inactive }
                     var request = URLRequest(url: baseURL.appendingPathComponent(purpose.path(sessionID: meter.id)))
                     request.httpMethod = "POST"
                     request.setValue("Bearer \(persona.token)", forHTTPHeaderField: "Authorization")

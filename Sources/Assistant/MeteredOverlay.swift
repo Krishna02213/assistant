@@ -51,7 +51,7 @@ struct MeteredOverlayView: View {
                     .accessibilityLabel("Next answer").disabled(answers.selectedAnswer >= answers.answerCount - 1)
             }
             Divider()
-            if account.snapshot?.managedAI != true { PreviewPurposePicker(answers: answers) }
+            if account.snapshot?.managedAI != true || account.snapshot?.managedActions == true { PreviewPurposePicker(answers: answers, managed: account.snapshot?.managedAI == true) }
             PreviewAudioPanel(audio: account.audio, meter: meter)
             CaptureCheckPanel(model: account.captureCheck, meter: meter, managed: account.snapshot?.managedAI == true)
             ScrollView {

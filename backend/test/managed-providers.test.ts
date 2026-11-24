@@ -1,10 +1,40 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {ClaudeAnswerProvider,DeepgramAudioProvider,managedProviderConfiguration} from '../src/managed-providers.ts';
+import {ClaudeAnswerProvider,ClaudeActionProvider,DeepgramAudioProvider,managedProviderConfiguration} from '../src/managed-providers.ts';
 import {createLocalServer} from '../src/app.ts';
 import {createFakeDependencies} from '../src/fakes.ts';
 
 const key='fixture-provider-key';
+
+test('managed actions use purpose-specific bounded requests and strictly verify structured classifier/readiness output',async()=>{
+  const inputs:{purpose:'classify'|'prewarm'|'draft'|'summary'|'screen';output:string;needle:string}[]=[
+    {purpose:'classify',output:'{"verdict":"answer"}',needle:'Classify'},
+    {purpose:'prewarm',output:'{"ready":true}',needle:'readiness'},
+    {purpose:'draft',output:'## Short\nDraft',needle:'Draft'},
+    {purpose:'summary',output:'## Summary\nSummary',needle:'Summarize'},
+    {purpose:'screen',output:'## Short\nScreen text',needle:'reviewed screen'},
+  ];
+  for(const input of inputs){
+    let calls=0;
+    const provider=new ClaudeActionProvider({apiKey:key,model:'fixture',authorized:true,fetcher:async(_url,init)=>{
+      calls++;const body=JSON.parse(String(init?.body));assert(body.system.includes(input.needle));assert.equal(body.max_tokens,512);
+      assert.equal(body.messages[0].content,'private fixture input');return response(start+delta(input.output)+end());
+    }});
+    let result='';for await(const part of provider.stream(input.purpose,'private fixture input',signal()))result+=part;
+    assert.equal(calls,1);
+    if(input.purpose==='classify')assert.deepEqual(JSON.parse(result),{verdict:'answer',simulated:false});
+    else if(input.purpose==='prewarm')assert.deepEqual(JSON.parse(result),{status:'ready',provider_ready:true});
+    else assert.equal(result,input.output);
+  }
+});
+test('managed action adapters reject malformed structured results and never invoke providers when disabled',async()=>{
+  for(const output of ['not json','{"verdict":"invented"}','{"verdict":"answer","extra":true}']){
+    const provider=new ClaudeActionProvider({apiKey:key,model:'fixture',authorized:true,fetcher:async()=>response(start+delta(output)+end())});
+    await assert.rejects(async()=>{for await(const _ of provider.stream('classify','fixture',signal())){}},/invalid_provider_response/);
+  }
+  let calls=0;const provider=new ClaudeActionProvider({apiKey:key,model:'fixture',fetcher:async()=>{calls++;throw Error();}});
+  await assert.rejects(async()=>{for await(const _ of provider.stream('draft','fixture',signal())){}},/provider_disabled/);assert.equal(calls,0);
+});
 const signal=()=>new AbortController().signal;
 const frame=(name:string,data:unknown)=>`event: ${name}\ndata: ${JSON.stringify({type:name,...data as object})}\n\n`;
 const start=frame('message_start',{message:{id:'msg_fixture'}});

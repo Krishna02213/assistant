@@ -39,7 +39,7 @@ struct AccountPreviewView: View {
                     if snapshot.meteringAvailable {
                         Button("Open assistant workspace", action: openWorkspace)
                             .buttonStyle(.borderedProminent).tint(.teal)
-                        PreviewAnswerPanel(meter: model.meter, answers: model.answers, managed: snapshot.managedAI)
+                        PreviewAnswerPanel(meter: model.meter, answers: model.answers, managed: snapshot.managedAI, managedActions: snapshot.managedActions)
                     }
                     HStack {
                         Button("Refresh balance") { Task { await model.refresh() } }.disabled(model.isBusy)
@@ -156,12 +156,13 @@ private struct PreviewAnswerPanel: View {
     @ObservedObject var meter: PreviewMeterModel
     @ObservedObject var answers: PreviewAnswerModel
     var managed = false
+    var managedActions = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             Divider()
             Text(managed ? "Ask Assistant" : "Simulated answer").font(.headline)
-            if !managed { PreviewPurposePicker(answers: answers) }
+            if !managed || managedActions { PreviewPurposePicker(answers: answers, managed: managed) }
             TextEditor(text: $answers.question).font(.system(size: 12))
                 .frame(height: 58).overlay(RoundedRectangle(cornerRadius: 5).stroke(.secondary.opacity(0.25)))
                 .accessibilityLabel("Test question")

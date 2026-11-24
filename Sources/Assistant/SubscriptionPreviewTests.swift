@@ -4,6 +4,7 @@ import Foundation
 private final class SubscriptionFixtureService: PreviewSubscriptionService {
     var value = SubscriptionPreviewTests.fixture()
     var keys: [String] = []
+    var actions: [String] = []
     var fail = false, gate = false
     var pending: CheckedContinuation<PreviewSubscription,Error>?
     var observer: CheckedContinuation<Void,Never>?
@@ -16,6 +17,11 @@ private final class SubscriptionFixtureService: PreviewSubscriptionService {
         return value
     }
     func wait() async { if pending == nil { await withCheckedContinuation { observer = $0 } } }
+    func manageSubscription(_ persona: PreviewPersona, action: String) async throws -> PreviewSubscription {
+        actions.append(action)
+        value.management = .init(available:true,refund_available:true,provider_status:"cancelled",cancel_state:"confirmed",invoices:[])
+        return value
+    }
 }
 @MainActor
 enum SubscriptionPreviewTests {
@@ -52,6 +58,12 @@ enum SubscriptionPreviewTests {
             service.value = fixture(state:"creating")
             await connected.refresh()
             check(await connected.checkout() == nil && connected.message != nil && service.keys.count == 2, "uncertain creation requires recovery instead of another purchase")
+            service.value = fixture(state:"checkout_open")
+            service.value.management = .init(available:true,refund_available:true,provider_status:"active",cancel_state:"none",invoices:[])
+            await connected.refresh()
+            await connected.manage("cancel")
+            check(service.actions == ["cancel"] && connected.snapshot?.management?.cancel_state == "confirmed", "explicit cancellation updates the native payment state")
+            check(await connected.checkout() == nil, "cancelled subscription cannot reopen checkout")
             connected.detach()
             service.value = fixture(); service.gate = true
             await connected.attach(persona,enabled:true)
@@ -87,8 +99,12 @@ enum SubscriptionPreviewTests {
             guard same.checkout?.url == url.absoluteString, same.plan.included_seconds == 600 else { throw PreviewSubscriptionError.invalid }
             let balance = try await client.load(persona)
             guard balance.wallet.available_seconds == 0 else { throw PreviewSubscriptionError.invalid }
+            await model.manage("recover")
+            guard model.snapshot?.management?.provider_status == "active" else { throw PreviewSubscriptionError.invalid }
+            await model.manage("cancel")
+            guard model.snapshot?.management?.cancel_state == "confirmed", await model.checkout() == nil else { throw PreviewSubscriptionError.invalid }
             model.detach()
-            print("Native subscription HTTP smoke passed: signed capability, configured price, validated checkout URL and stable creation; no browser, provider or charge.")
+            print("Native subscription HTTP smoke passed: signed capability, configured price, validated checkout URL, stable creation, recovery and cancellation; no browser, provider or charge.")
             return 0
         } catch { print("FAIL: native subscription HTTP fixture journey"); return 1 }
     }

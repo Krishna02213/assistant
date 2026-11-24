@@ -94,6 +94,14 @@ enum ActionPreviewTests {
         actions.clear(notify: false)
         await queued.value
         check(service.calls.count == beforeQueued && actions.answerCount == 0, "logout invalidates queued UI submission before dispatch")
+        for verdict in ["answer","ignore","uncertain"] {
+            do { try PreviewAIPurpose.classify.validateOutput("{\"verdict\":\"\(verdict)\",\"simulated\":false}",simulated:false); check(true,"managed classifier accepts a validated verdict") }
+            catch { check(false,"managed classifier accepts a validated verdict") }
+        }
+        do { try PreviewAIPurpose.prewarm.validateOutput("{\"status\":\"ready\",\"provider_ready\":true}",simulated:false); check(true,"managed readiness result validated") }
+        catch { check(false,"managed readiness result validated") }
+        do { try PreviewAIPurpose.classify.validateOutput("{\"verdict\":\"answer\",\"simulated\":true}",simulated:false); check(false,"managed classifier rejects sample provenance") }
+        catch { check(true,"managed classifier rejects sample provenance") }
         print("Native actions: \(total - failures)/\(total) checks passed")
         return failures == 0 ? 0 : 1
     }

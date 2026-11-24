@@ -6,7 +6,7 @@ export class PaymentError extends Error {
 }
 export type SubscriptionPlan={plan_id:string;amount:number;currency:string;included_seconds:number;total_count:number};
 export type CheckoutRecord=SubscriptionPlan & {id:string;user_id:string;operation_key:string;
-  state:string;provider_subscription:string|null;checkout_url:string|null};
+  state:string;provider_subscription:string|null;checkout_url:string|null;provider_status?:string;cancel_state?:string};
 export function record(value:unknown):Record<string,unknown>{
   if(!value||typeof value!=='object'||Array.isArray(value))throw new PaymentError(422,'invalid_payment_data');
   return value as Record<string,unknown>;
@@ -25,6 +25,10 @@ export function checkoutURL(value:unknown):string{
 export interface SubscriptionGateway {
   create(order:CheckoutRecord):Promise<{id:string;url:string}>;
   charge(subscription:string,payment:string):Promise<{subscription:Record<string,unknown>;payment:Record<string,unknown>;invoice:Record<string,unknown>}>;
+  recover?(order:CheckoutRecord):Promise<Record<string,unknown>|null>;
+  cancel?(subscription:string):Promise<Record<string,unknown>>;
+  refund?(payment:string,amount:number,id:string):Promise<Record<string,unknown>>;
+  refundStatus?(payment:string,id:string):Promise<Record<string,unknown>|null>;
 }
 export class RazorpayTestGateway implements SubscriptionGateway {
   private keyID:string;private secret:string;private allowed:boolean;private fetcher:typeof fetch;
@@ -72,9 +76,35 @@ export class RazorpayTestGateway implements SubscriptionGateway {
     const invoice=await this.request('invoices/'+resourceID(paid.invoice_id,'inv'),signal);
     return {subscription:sub,payment:paid,invoice};
   }
+  async recover(order:CheckoutRecord){
+    const signal=AbortSignal.timeout(7000);
+    if(order.provider_subscription)return this.request('subscriptions/'+resourceID(order.provider_subscription,'sub'),signal);
+    // Bounded search of provider records after an unknown non-idempotent create.
+    const matches:Record<string,unknown>[]=[];
+    for(let skip=0;skip<1000;skip+=100){
+      const page=await this.request(`subscriptions?count=100&skip=${skip}`,signal);
+      if(!Array.isArray(page.items)||page.items.length>100)throw new PaymentError(503,'payment_recovery_required');
+      for(const item of page.items){const value=record(item);if(value.notes&&typeof value.notes==='object'&&!Array.isArray(value.notes)&&record(value.notes).assistant_checkout_id===order.id)matches.push(value);}
+      if(page.items.length<100){if(matches.length>1)throw new PaymentError(409,'ambiguous_subscription');return matches[0]??null;}
+    }
+    throw new PaymentError(503,'payment_recovery_required');
+  }
+  async cancel(subscription:string){
+    return this.request('subscriptions/'+resourceID(subscription,'sub')+'/cancel',AbortSignal.timeout(7000),{cancel_at_cycle_end:false});
+  }
+  async refund(payment:string,amount:number,id:string){
+    return this.request('payments/'+resourceID(payment,'pay')+'/refund',AbortSignal.timeout(7000),{
+      amount,speed:'normal',receipt:id,notes:{assistant_refund_id:id}});
+  }
+  async refundStatus(payment:string,id:string){
+    const page=await this.request('payments/'+resourceID(payment,'pay')+'/refunds?count=100',AbortSignal.timeout(7000));
+    if(!Array.isArray(page.items)||page.items.length>=100)throw new PaymentError(503,'payment_recovery_required');
+    const matches=page.items.map(record).filter(value=>value.receipt===id&&value.notes&&record(value.notes).assistant_refund_id===id);
+    if(matches.length>1)throw new PaymentError(409,'ambiguous_refund');return matches[0]??null;
+  }
 }
 
-export type RazorpayConfiguration={gateway:SubscriptionGateway;plan:SubscriptionPlan;webhookSecret:string;accountID:string};
+export type RazorpayConfiguration={gateway:SubscriptionGateway;plan:SubscriptionPlan;webhookSecret:string;accountID:string;refundsEnabled?:boolean};
 export function razorpayConfiguration(env:NodeJS.ProcessEnv,mode:string):RazorpayConfiguration|undefined{
   if(env.ASSISTANT_RAZORPAY_TEST_ENABLED===undefined||env.ASSISTANT_RAZORPAY_TEST_ENABLED==='false')return undefined;
   if(env.ASSISTANT_RAZORPAY_TEST_ENABLED!=='true'||mode!=='local-supabase'||env.ASSISTANT_ALLOW_RAZORPAY_TEST_CALLS!=='true')throw new Error('Razorpay test mode requires verified auth and explicit test-call configuration.');
@@ -90,7 +120,8 @@ export function razorpayConfiguration(env:NodeJS.ProcessEnv,mode:string):Razorpa
   if(!/^[A-Za-z0-9_-]{16,256}$/.test(webhookSecret))throw new Error('Invalid test webhook secret.');
   const accountID=resourceID(env.RAZORPAY_TEST_ACCOUNT_ID,'acc');
   const gateway=new RazorpayTestGateway({keyID:env.RAZORPAY_TEST_KEY_ID??'',secret:env.RAZORPAY_TEST_KEY_SECRET??'',authorized:true});
-  return {gateway,plan,webhookSecret,accountID};
+  if(env.ASSISTANT_TEST_REFUND_POLICY!==undefined&&env.ASSISTANT_TEST_REFUND_POLICY!=='full_unused')throw new Error('Unknown test refund policy.');
+  return {gateway,plan,webhookSecret,accountID,refundsEnabled:env.ASSISTANT_TEST_REFUND_POLICY==='full_unused'};
 }
 
 export function verifyRazorpayEvent(raw:Buffer,signature:unknown,eventID:unknown,secret:string,accountID:string,now=Date.now()){

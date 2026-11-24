@@ -93,6 +93,8 @@ export function createLocalServer(deps: Dependencies) {
         routes.set('/v1/auth/logout', 'POST');
       } else if (!deps.billing) { routes.set('/dev/answers', 'POST'); }
       if(deps.subscriptions){routes.set('/v1/subscription','GET');routes.set('/v1/subscription/checkout','POST');}
+      const paymentCommand=/^\/v1\/subscription\/(recover|cancel|refund\/(inv_[A-Za-z0-9]{1,80}))$/.exec(req.url??'');
+      if(paymentCommand&&deps.subscriptions)routes.set(req.url!,'POST');
       const sessionMatch = /^\/v1\/sessions\/([0-9a-f-]{36})(?:\/(activate|heartbeat|pause|resume|stop))?$/.exec(req.url ?? '');
       const answerMatch = /^\/v1\/sessions\/([0-9a-f-]{36})\/answers$/.exec(req.url ?? '');
       const actionMatch = /^\/v1\/sessions\/([0-9a-f-]{36})\/actions\/(classify|draft|prewarm|summary|screen)$/.exec(req.url ?? '');
@@ -142,6 +144,12 @@ export function createLocalServer(deps: Dependencies) {
         await deps.auth.revokeSession(identity.userId, identity.sessionId);
         await deps.billing?.stopCurrent(identity.userId);
         json(res, 200, { signed_out: true, scope: 'backend_session' });
+      } else if(paymentCommand&&deps.subscriptions){
+        if(req.headers['transfer-encoding']||Number(req.headers['content-length']??0)>0)throw new ApiError(400,'body_not_allowed');
+        const result=paymentCommand[1]==='recover'?await deps.subscriptions.recover(account.id,identity.sessionId):
+          paymentCommand[1]==='cancel'?await deps.subscriptions.cancel(account.id,identity.sessionId):
+          await deps.subscriptions.refund(account.id,paymentCommand[2],identity.sessionId);
+        json(res,200,result);
       } else if(req.url==='/v1/subscription'&&deps.subscriptions){
         json(res,200,await deps.subscriptions.current(account.id));
       } else if(req.url==='/v1/subscription/checkout'&&deps.subscriptions){
@@ -199,7 +207,7 @@ export function createLocalServer(deps: Dependencies) {
         }
       } else if (req.url === '/v1/me') {
         json(res, 200, { account, mode, capabilities: { paid_sessions: false, demo_answers: !deps.auth && !deps.billing,
-          ...(deps.providerMode === 'managed' ? {managed_ai:true,metered_sessions:true} : {}),
+          ...(deps.providerMode === 'managed' ? {managed_ai:true,metered_sessions:true,managed_actions:!!deps.actions} : {}),
           ...(deps.subscriptions?{subscription_checkout:'razorpay_test'}:{}) } });
       } else if (req.url === '/v1/wallet') {
         await deps.billing?.current(account.id, identity.sessionId);
