@@ -111,7 +111,7 @@ struct ReviewedScreenshotPanel: View {
                 HStack {
                     Button("Capture for review") { model.captureForReview() }
                     Button("Choose screenshot…") {
-                        let panel = NSOpenPanel(); panel.allowedContentTypes = [.png,.jpeg]; panel.canChooseDirectories = false; panel.allowsMultipleSelection = false
+                        let panel = NSOpenPanel(); panel.sharingType = .none; panel.allowedContentTypes = [.png,.jpeg]; panel.canChooseDirectories = false; panel.allowsMultipleSelection = false
                         if panel.runModal() == .OK, let url = panel.url { model.chooseForReview(url) }
                     }
                 }.disabled(model.isBusy || meter.activeAnswerContext == nil)

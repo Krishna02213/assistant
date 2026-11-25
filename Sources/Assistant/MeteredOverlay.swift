@@ -6,7 +6,6 @@ struct MeteredOverlayView: View {
     @ObservedObject var account: AccountPreviewModel
     @ObservedObject var meter: PreviewMeterModel
     @ObservedObject var answers: PreviewAnswerModel
-    let close: () -> Void
     @State private var fontSize = 14.0
 
     var body: some View {
@@ -15,7 +14,6 @@ struct MeteredOverlayView: View {
                 Label("Assistant", systemImage: "waveform.circle.fill").font(.headline)
                 Spacer()
                 Text(account.snapshot?.managedAI == true ? "MANAGED AI" : "SIMULATED").font(.caption.bold()).foregroundStyle(.teal)
-                Button("Pause & hide", action: close)
             }
             Text(account.snapshot?.account.email ?? "Signed out").font(.caption).foregroundStyle(.secondary)
             TimelineView(.periodic(from: .now, by: 1)) { _ in
@@ -85,7 +83,7 @@ struct MeteredOverlayView: View {
                 Spacer()
                 Button("Clear history") { answers.clear() }
             }
-            Text(account.snapshot?.managedAI == true ? "Minutes run until paused or stopped. Hide pauses. Screenshots upload only after review and Send. Profile context and automatic answers are opt-in." : "Test minutes run until paused or stopped. Sample transcripts never trigger automatic AI requests.")
+            Text(account.snapshot?.managedAI == true ? "Minutes run until paused or stopped. Closing this window pauses the session. Screenshots upload only after review and Send. Profile context and automatic answers are opt-in." : "Test minutes run until paused or stopped. Sample transcripts never trigger automatic AI requests.")
                 .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
         .padding(18).frame(minWidth: 480, minHeight: 480)
@@ -112,6 +110,8 @@ final class MeteredOverlayController: NSObject, NSWindowDelegate {
             let value = OverlayPanel(contentRect: NSRect(x: 0, y: 0, width: 560, height: 640),
                                      styleMask: [.titled, .closable, .resizable, .nonactivatingPanel],
                                      backing: .buffered, defer: false)
+            // Legacy capture exclusion: best effort, not a ScreenCaptureKit guarantee.
+            value.sharingType = .none
             value.title = "Assistant — Metered Preview"
             value.level = .floating
             value.hidesOnDeactivate = false
@@ -120,14 +120,15 @@ final class MeteredOverlayController: NSObject, NSWindowDelegate {
             value.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
             value.delegate = self
             value.contentView = NSHostingView(rootView: MeteredOverlayView(account: model, meter: model.meter,
-                answers: model.answers, close: { [weak self] in self?.pauseAndHide() }))
+                answers: model.answers))
             value.center()
             panel = value
         }
+        panel?.sharingType = .none
         panel?.makeKeyAndOrderFront(nil)
     }
 
-    func pauseAndHide() {
+    func closeWorkspace() {
         model.answers.cancel()
         model.audio.stop()
         model.captureCheck.cancel()
@@ -146,5 +147,5 @@ final class MeteredOverlayController: NSObject, NSWindowDelegate {
         panel?.orderOut(nil)
     }
 
-    func windowShouldClose(_ sender: NSWindow) -> Bool { pauseAndHide(); return false }
+    func windowShouldClose(_ sender: NSWindow) -> Bool { closeWorkspace(); return false }
 }

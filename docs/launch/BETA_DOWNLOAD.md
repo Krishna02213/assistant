@@ -47,3 +47,27 @@ package whitelist/executable bit match, and the extracted app passes codesign.
 JavaScript syntax checks passed. Browser visual/responsive QA could not run because
 the browser access host was unavailable. Responsive styles and reduced-motion/focus
 rules are present, but this is not a claim of browser-rendered visual verification.
+
+## Screen-sharing privacy (November 25 update)
+
+The account window, metered workspace and preview file pickers request
+`NSWindow.sharingType = .none` before display, matching the older overlay's
+legacy exclusion mode. Reopening the workspace reapplies the setting. This is
+independent of the original app's visibility preference. The “Pause & hide”
+button was removed; closing the workspace still stops capture, cancels answers
+and pauses metering. Explicit Pause and Stop controls remain.
+
+This is best effort, **not guaranteed invisibility**. Apple describes `.none` as
+a legacy constant and advises against relying on it to omit captured content:
+https://developer.apple.com/documentation/appkit/nswindow/sharingtype-swift.enum/none
+Modern full-display capture can still include these windows. The setting does
+not control a meeting application's capture filter or external browser/system UI.
+Verify from a second device with the exact meeting app and sharing mode before
+relying on privacy. Sharing a selected unrelated window limits the intended scope.
+
+Verification: separate preview build succeeded; 269 preview and 138 original
+offline checks passed. The synthetic-marker diagnostic
+`.build/account-preview/debug/Assistant --capture-exclusion-test --preview-capture-policy`
+reported “Not tested: Assistant needs Screen Recording permission.” It did not
+request permission, capture the desktop, or make provider calls. Meeting-app
+visibility is unverified. The original installed app was not changed.

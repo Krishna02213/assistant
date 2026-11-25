@@ -37,7 +37,7 @@ with tempfile.TemporaryDirectory(prefix='assistant-beta-') as temp:
     subprocess.run(['codesign', '--force', '--sign', '-', '--identifier', 'local.assistant.accountpreview', str(target)], check=True)
     subprocess.run(['codesign', '--verify', '--deep', '--strict', str(target)], check=True)
     (stage / 'release.json').write_text(json.dumps(manifest, indent=2) + '\n')
-    (stage / 'START HERE.txt').write_text('Assistant development beta\n\nmacOS 14.2+, matching processor required.\nThis separate preview needs a running local backend.\nIt is ad-hoc signed, not notarized and not a public release.\nIf macOS blocks it, ask the developer for a signed build. Do not disable security protections.\n\nSee docs/launch/MAC_ACCOUNT_PREVIEW.md and BETA_DOWNLOAD.md in the repository.\nSample mode uses generated responses. Managed sign-in, AI and payments require separate configuration.\nNo credentials or personal files are included.\n')
+    (stage / 'START HERE.txt').write_text('Assistant development beta\n\nmacOS 14.2+, matching processor required.\nThis separate preview needs a running local backend.\nIt is ad-hoc signed, not notarized and not a public release.\nIf macOS blocks it, ask the developer for a signed build. Do not disable security protections.\n\nSee docs/launch/MAC_ACCOUNT_PREVIEW.md and BETA_DOWNLOAD.md in the repository.\nSample mode uses generated responses. Managed sign-in, AI and payments require separate configuration.\nNo credentials or personal files are included.\n\nScreen sharing: legacy exclusion is best effort. Complete invisibility is not guaranteed; test from a second device before relying on it.\n')
     archive = output / filename
     if archive.exists():
         archive.unlink()

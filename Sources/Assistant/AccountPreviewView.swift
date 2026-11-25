@@ -116,6 +116,8 @@ final class AccountPreviewDelegate: NSObject, NSApplicationDelegate, NSWindowDel
         NSApp.mainMenu = menu
         let panel = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 600, height: 780),
                              styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
+        // Match the older overlay’s best-effort capture exclusion before display.
+        panel.sharingType = .none
         panel.title = "Assistant — Account Preview"
         panel.isReleasedWhenClosed = false
         panel.delegate = self

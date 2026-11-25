@@ -25,9 +25,11 @@ enum CaptureExclusionTest {
                 try await Task.sleep(for: .milliseconds(500))
                 let baseline = try await markerVisible(windowID: window.windowNumber)
                 report["baseline_marker_visible"] = baseline
-                let visibleInShare = UserDefaults.standard.bool(forKey: Settings.visibleInShare)
+                let previewPolicy = ProcessInfo.processInfo.arguments.contains("--preview-capture-policy")
+                let visibleInShare = previewPolicy ? false : UserDefaults.standard.bool(forKey: Settings.visibleInShare)
+                report["policy"] = previewPolicy ? "preview: always request legacy exclusion" : "original: user preference"
                 report["visible_in_share"] = visibleInShare
-                window.sharingType = WindowCapturePolicy.sharingType
+                window.sharingType = previewPolicy ? .none : WindowCapturePolicy.sharingType
                 try await Task.sleep(for: .milliseconds(500))
                 let first = try await markerVisible(windowID: window.windowNumber)
                 try await Task.sleep(for: .milliseconds(500))

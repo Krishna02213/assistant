@@ -27,6 +27,7 @@ struct PreviewAccountDataView: View {
     }
     private func chooseFile(resume: Bool) {
         let panel = NSOpenPanel()
+        panel.sharingType = .none
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = false
         panel.allowedContentTypes = [UTType(filenameExtension: "txt")!, UTType(filenameExtension: "md")!]
