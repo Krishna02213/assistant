@@ -1,5 +1,11 @@
 # Configuration-ready native managed authentication
 
+**November 25 update:** [one-time app setup and managed backend runner](REAL_LOGIN_SETUP.md)
+now support public connection settings saved from the native Sign-in Setup menu,
+normal Finder launches, configuration repair and an OTP resend countdown. No
+project exists yet. Razorpay is deferred; credit packs replace the earlier planned
+subscription direction. Environment setup below remains an alternative.
+
 The existing Mac account preview can now run either local fixture accounts or
 managed Google/email OTP login. These modes are explicit and cannot exchange
 credentials. No Supabase project is available yet; no real Google login, OTP email,

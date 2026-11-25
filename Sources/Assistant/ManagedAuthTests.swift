@@ -90,6 +90,27 @@ enum ManagedAuthTests {
         do{_ = try ManagedAuthConfiguration.environment(["ASSISTANT_AUTH_PROJECT_URL":"https://fixture.supabase.co"]);check(false,"partial config cannot fall back to fixtures")}
         catch{check(true,"partial config cannot fall back to fixtures")}
         do {
+            let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            let file = directory.appendingPathComponent("connection.json")
+            defer { try? FileManager.default.removeItem(at: directory) }
+            check(try PreviewConnection.load(environment: [:], file: file) == nil, "absent saved connection stays in sample mode")
+            let saved = PreviewConnection(projectURL: "https://fixture.supabase.co", publishableKey: "sb_publishable_fixture", backendURL: "http://127.0.0.1:8788")
+            try saved.save(to: file)
+            check(try PreviewConnection.load(environment: [:], file: file)?.backendURL == saved.backendURL, "double-click launch reads validated saved connection")
+            let override = try PreviewConnection.load(environment: ["ASSISTANT_AUTH_PROJECT_URL": "https://other.supabase.co", "ASSISTANT_AUTH_PUBLISHABLE_KEY": "sb_publishable_other"], file: file)
+            check(override?.projectURL == "https://other.supabase.co", "explicit environment pair overrides saved project")
+            do {
+                _ = try PreviewConnection.load(environment: ["ASSISTANT_AUTH_PUBLISHABLE_KEY": "sb_publishable_partial"], file: file)
+                check(false, "partial override cannot borrow a saved project")
+            } catch { check(true, "partial override cannot borrow a saved project") }
+            try Data("{\"projectURL\":\"https://fixture.supabase.co\",\"publishableKey\":\"sb_secret_forbidden\",\"backendURL\":\"http://127.0.0.1:8788\"}".utf8).write(to: file)
+            do { _ = try PreviewConnection.load(environment: [:], file: file); check(false, "secret key on disk cannot enable sign-in") }
+            catch { check(true, "secret key on disk cannot enable sign-in") }
+            try Data("invalid JSON".utf8).write(to: file)
+            do { _ = try PreviewConnection.load(environment: [:], file: file); check(false, "broken saved config cannot silently enter sample mode") }
+            catch { check(true, "broken saved config cannot silently enter sample mode") }
+        } catch { check(false, "saved public connection fixture") }
+        do {
             let pkce=try ManagedPKCE()
             check(pkce.verifier.count==43 && pkce.challenge.count==43 && pkce.state.count==43,"secure PKCE/state lengths")
             let browser=MockManagedBrowser()
@@ -126,7 +147,9 @@ enum ManagedAuthTests {
         }
         let service=MockManagedService(),vault=MemoryCredentialStore(),browser=MockManagedBrowser()
         let auth=ManagedAuthController(configuration:configuration,service:service,vault:vault,browser:browser,account:account)
+        check(auth.resendWaitSeconds == 0 && auth.pendingEmail == nil, "OTP initially allows request without a pending email")
         auth.email="first@example.invalid";await auth.sendOTP().value
+        check((1...60).contains(auth.resendWaitSeconds) && auth.pendingEmail == "first@example.invalid", "OTP UI exposes recipient and resend cooldown")
         auth.email="edited@example.invalid";auth.code="123456";await auth.verifyOTP().value
         check(service.verifyEmails==["first@example.invalid"] && auth.code.isEmpty,"OTP binds original email and clears code")
         check(account.snapshot?.account.id==user && paths.contains("/v1/auth/bootstrap") && vault.value?.userID==user,"provider sign-in must bootstrap backend before credential save")

@@ -57,7 +57,7 @@ struct AccountPreviewView: View {
                         .disabled(true).help("Requires Google and authentication provider configuration")
                     Button {} label: { Text("Continue with email code").frame(maxWidth: .infinity) }
                         .disabled(true).help("Requires email OTP provider configuration")
-                    Text("Google and email sign-in will be enabled after provider setup.")
+                    Text("To enable Google and email sign-in, open Sign-in Setup… from the app menu.")
                         .font(.caption).foregroundStyle(.secondary)
                     Divider().padding(.vertical, 4)
                     Text("Try a local sample account").font(.headline)
@@ -94,6 +94,7 @@ final class AccountPreviewDelegate: NSObject, NSApplicationDelegate, NSWindowDel
     private var terminating = false
     private var overlay: MeteredOverlayController?
     private var accountObserver: AnyCancellable?
+    private var setupWindow: NSWindow?
 
     init(model: AccountPreviewModel, managedAuth: ManagedAuthController? = nil) { self.model = model; self.managedAuth = managedAuth }
 
@@ -102,6 +103,9 @@ final class AccountPreviewDelegate: NSObject, NSApplicationDelegate, NSWindowDel
         let menu = NSMenu()
         let appItem = NSMenuItem()
         let appMenu = NSMenu()
+        let setupItem = NSMenuItem(title: "Sign-in Setup…", action: #selector(showSignInSetup), keyEquivalent: ",")
+        setupItem.target = self
+        appMenu.addItem(setupItem)
         appMenu.addItem(NSMenuItem(title: "Quit Account Preview", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
         appItem.submenu = appMenu
         menu.addItem(appItem)
@@ -135,6 +139,21 @@ final class AccountPreviewDelegate: NSObject, NSApplicationDelegate, NSWindowDel
         if managedAuth == nil, let raw = ProcessInfo.processInfo.environment["ASSISTANT_PREVIEW_AUTOSIGNIN"], let persona = PreviewPersona(rawValue: raw) {
             Task { await model.signIn(persona) }
         }
+    }
+
+    @objc private func showSignInSetup() {
+        if setupWindow == nil {
+            let panel = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 608, height: 410),
+                                 styleMask: [.titled, .closable], backing: .buffered, defer: false)
+            panel.title = "Assistant — Sign-in Setup"
+            panel.sharingType = .none
+            panel.isReleasedWhenClosed = false
+            panel.contentView = NSHostingView(rootView: PreviewConnectionView())
+            panel.center()
+            setupWindow = panel
+        }
+        setupWindow?.sharingType = .none
+        setupWindow?.makeKeyAndOrderFront(nil)
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }

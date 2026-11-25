@@ -46,8 +46,9 @@ if arguments.contains("--account-preview") || Bundle.main.object(forInfoDictiona
     MainActor.assumeIsolated {
         do {
             let environment = ProcessInfo.processInfo.environment
-            let configuration = try ManagedAuthConfiguration.environment(environment)
-            let endpoint = environment["ASSISTANT_PREVIEW_BACKEND_URL"] ?? "http://127.0.0.1:8787"
+            let connection = try PreviewConnection.load(environment: environment)
+            let configuration = try connection.map { try ManagedAuthConfiguration(project: $0.projectURL, key: $0.publishableKey) }
+            let endpoint = connection?.backendURL ?? environment["ASSISTANT_PREVIEW_BACKEND_URL"] ?? "http://127.0.0.1:8787"
             let service = try PreviewBackendClient(endpoint: endpoint, managed: configuration != nil)
             let model = AccountPreviewModel(service: service, files: .localPreview())
             let auth = configuration.map { config in
@@ -60,7 +61,10 @@ if arguments.contains("--account-preview") || Bundle.main.object(forInfoDictiona
             withExtendedLifetime(delegate) { app.run() }
         } catch {
             print("Account preview requires valid local backend and public authentication configuration.")
-            exit(1)
+            let delegate = PreviewConnectionRecoveryDelegate()
+            let app = NSApplication.shared
+            app.delegate = delegate
+            withExtendedLifetime(delegate) { app.run() }
         }
     }
     exit(0)

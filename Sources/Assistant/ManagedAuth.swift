@@ -240,8 +240,12 @@ final class ManagedAuthController: ObservableObject {
     private let browser: any ManagedAuthBrowser
     private let account: AccountPreviewModel
     private var credential: ManagedCredential?
-    private var pendingEmail: String?
+    @Published private(set) var pendingEmail: String?
     private var lastSent = -Double.infinity
+    var resendWaitSeconds: Int {
+        let elapsed = ProcessInfo.processInfo.systemUptime - lastSent
+        return elapsed >= 60 ? 0 : max(0, Int(ceil(60 - elapsed)))
+    }
     private var generation = 0
     private var operation: Task<Void,Never>?
     private var refreshTask: Task<Void,Never>?

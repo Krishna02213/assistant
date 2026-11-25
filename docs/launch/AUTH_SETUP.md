@@ -1,12 +1,13 @@
 # Authentication handoff — current backend part
 
-Implemented locally: signed access-token verification, confirmed provider-user
-lookup, atomic account/zero-wallet provisioning and persistent backend session
-revocation. A [separate local Mac account preview](MAC_ACCOUNT_PREVIEW.md) now shows
-sample login/account states; the main overlay has no account gate or OTP entry yet. Real Google login,
-email delivery, refresh, Keychain storage and browser callbacks require the next
-client integration part and provider project configuration. Do not describe the
-whole login feature or Day 2 as finished.
+Implemented: signed access-token verification, confirmed provider-user lookup,
+atomic account/zero-wallet provisioning and backend session revocation, plus native
+Google PKCE, email OTP, refresh, Keychain and browser callback integration in the
+separate account app. The native Sign-in Setup menu saves public connection settings
+for Finder launches. Follow [the current setup guide](REAL_LOGIN_SETUP.md).
+No Supabase project exists yet; real Google login, delivery and Keychain behavior
+still need provider configuration and actual verification. The original installed
+overlay remains separate and unchanged.
 
 ## Configuration needed for real checks
 
@@ -20,9 +21,10 @@ whole login feature or Day 2 as finished.
    secret in provider configuration, never in app code or git.
 4. Enable email sign-in and configure numeric OTP templates, expiry, resend/attempt
    limits and appropriate email delivery. Phone OTP is not implemented.
-5. During the Mac login part, register the exact app callback, use the system
-   authentication browser and PKCE/state validation, and handle cancellation.
-   Final redirect URLs depend on the app identity/domain and are not invented here.
+5. Register the preview callback allowlist described in REAL_LOGIN_SETUP.md.
+   The native integration already uses the system authentication browser,
+   PKCE/state validation and cancellation handling. Verify the complete flow with
+   your actual project before sharing a managed beta.
 
 No real provider project configuration was found during this session. No Google
 account was signed in, email OTP sent, or hosted identity endpoint contacted.

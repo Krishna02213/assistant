@@ -1,5 +1,31 @@
 # Launch work progress
 
+## 2026-11-25 — Real-login setup and OTP usability
+
+Owner confirmed no Supabase project and deferred Razorpay until the end; latest
+payment direction is time-credit packs (example pricing is not finalized).
+Added native Sign-in Setup with validated public settings persisted for Finder
+launches, repair UI on invalid configuration, and explicit environment precedence.
+OTP UI now displays the bound recipient and resend countdown and gates verification
+until a request exists. Added a managed-backend configuration checker, read-only
+provider readiness probe and migration/start runner, plus an OTP email template
+and [exact setup instructions](REAL_LOGIN_SETUP.md). This runner rejects enabled
+AI/payment flags and uses port 8788 independently of the sample backend on 8787.
+
+No Supabase project, SMTP or Google credentials were created or configured. No
+actual email, OAuth, payment, Claude or transcription call occurred. Real login
+and email delivery remain blocked on provider setup; Razorpay intentionally stays
+off and its existing monthly-subscription prototype needs a credit-pack revision.
+
+Verification: 50 backend offline tests and typecheck, 277 preview checks and
+138 original checks pass (465 checks). Native UI inspection confirmed setup fields,
+the default managed port and empty-input rejection. The screenshot surface returned
+a blank image with legacy exclusion enabled; that is not evidence of invisibility
+in any meeting app. No valid settings were saved on the user's Mac during UI QA.
+The original installed executable's hash remains unchanged. Provider readiness is
+fixture-tested only; actual probing requires the future project's public values.
+
+
 ## 2026-11-24 — Day 2 local integration milestone
 
 Connected validated Them transcripts to opt-in bounded automatic answers. Added

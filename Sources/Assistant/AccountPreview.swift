@@ -89,7 +89,7 @@ final class PreviewBackendClient: PreviewAccountService, PreviewAnswerService {
     let managedMode: Bool
     private var managedActionOwner: String?
 
-    static func validate(_ value: String) throws -> URL {
+    nonisolated static func validate(_ value: String) throws -> URL {
         guard let parts = URLComponents(string: value), parts.scheme == "http", parts.host == "127.0.0.1",
               let port = parts.port, (1024...65535).contains(port), parts.user == nil, parts.password == nil,
               parts.query == nil, parts.fragment == nil, ["", "/"].contains(parts.path),
