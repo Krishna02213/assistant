@@ -1,8 +1,12 @@
 # Enable Google and email OTP on this Mac
 
-November 25: the owner confirmed there is **no Supabase project yet** and moved
-Razorpay to the end. This work prepares real authentication; it does not claim a
-successful provider login or delivered email. Claude and all payment gates remain off.
+November 26 status: the owner created the Assistant Supabase project. Its public
+configuration is saved locally for the app and managed backend on port 8788. A real
+read-only probe confirms Email enabled and ES256 signing keys published; Google
+is not enabled yet. The approved native callback was saved (dashboard success
+notification observed). No actual sign-in or delivered numeric OTP is verified.
+Google consent-policy acceptance and email-sender setup remain pending. Claude
+and payment gates remain off. Razorpay is deferred.
 
 ## 1. Create and configure the project
 

@@ -2,8 +2,8 @@
 
 **November 25 update:** [one-time app setup and managed backend runner](REAL_LOGIN_SETUP.md)
 now support public connection settings saved from the native Sign-in Setup menu,
-normal Finder launches, configuration repair and an OTP resend countdown. No
-project exists yet. Razorpay is deferred; credit packs replace the earlier planned
+normal Finder launches, configuration repair and an OTP resend countdown. The real
+project is now connected locally; provider setup is still in progress. Razorpay is deferred; credit packs replace the earlier planned
 subscription direction. Environment setup below remains an alternative.
 
 The existing Mac account preview can now run either local fixture accounts or

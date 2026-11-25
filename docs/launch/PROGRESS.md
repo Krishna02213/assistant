@@ -1,5 +1,23 @@
 # Launch work progress
 
+## 2026-11-26 — Real project connection, provider setup in progress
+
+Owner created the Assistant Supabase project and approved its native callback.
+Saved the existing publishable key and project origin only in ignored local backend
+configuration and the app’s public connection file. Started the managed backend
+on 8788; health returns local-supabase/Postgres and unauthenticated account access
+returns 401. The separate sample backend remains available on 8787.
+
+Actual read-only provider checks confirm Email enabled, Google disabled and ES256
+keys published. The app displays the managed sign-in screen. Supabase reported a
+successful native redirect allowlist save. Google branding is prepared for Assistant
+with an external testing audience in the owner’s existing Google Cloud project,
+but its policy agreement is awaiting the owner. The owner has no SMTP provider;
+a temporary Gmail sender is proposed pending their choice. This Supabase project
+requires custom SMTP before numeric-OTP email template edits. No numeric OTP,
+Google login, saved user credential or complete real authentication is verified.
+No AI or payment calls occurred; neither gate was enabled.
+
 ## 2026-11-25 — Real-login setup and OTP usability
 
 Owner confirmed no Supabase project and deferred Razorpay until the end; latest
