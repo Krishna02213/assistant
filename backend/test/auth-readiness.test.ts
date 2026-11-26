@@ -23,6 +23,8 @@ test('readiness probe uses only fixed read endpoints and does not send a login o
     const url = new URL(String(input)); paths.push(url.pathname);
     assert.equal(url.origin, 'https://fixture.supabase.co'); assert.equal(init?.redirect, 'error');
     assert.equal(init?.method, undefined); assert.equal(init?.body, undefined);
+    assert.equal(new Headers(init?.headers).get('Cache-Control'), 'no-cache, no-store');
+    if (url.pathname.endsWith('/settings')) assert.ok(url.searchParams.get('setup_check'));
     return Response.json(url.pathname.endsWith('/settings') ? {external: {email: true, google: true}}
       : {keys: [{kid: 'fixture', kty: 'EC', use: 'sig', alg: 'ES256'}]});
   };

@@ -2,10 +2,11 @@
 
 November 26 status: the owner created the Assistant Supabase project. Its public
 configuration is saved locally for the app and managed backend on port 8788. A real
-read-only probe confirms Email enabled and ES256 signing keys published; Google
-is not enabled yet. The approved native callback was saved (dashboard success
+read-only probe confirms Email and Google enabled and ES256 signing keys published.
+The app opens Google's real sign-in page using the registered Assistant Mac Beta
+client. The approved native callback was saved (dashboard success
 notification observed). No actual sign-in or delivered numeric OTP is verified.
-Google consent branding was created by the owner. Google provider enablement and
+Google consent branding was created by the owner. The completed OAuth callback and
 dedicated email delivery remain unverified. The owner chose a dedicated delivery
 service instead of Gmail; follow [the Resend setup](DEDICATED_EMAIL.md). Claude
 and payment gates remain off. Razorpay is deferred.

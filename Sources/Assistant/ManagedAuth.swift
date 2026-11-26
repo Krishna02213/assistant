@@ -113,6 +113,10 @@ final class SupabaseManagedAuth: ManagedAuthService {
         url.percentEncodedQuery = query
         var request = URLRequest(url: url.url!)
         request.httpMethod = method
+        if method == "GET" {
+            request.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
+            request.setValue("no-cache, no-store", forHTTPHeaderField: "Cache-Control")
+        }
         request.setValue(configuration.publishableKey, forHTTPHeaderField: "apikey")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         if let token { request.setValue("Bearer " + token, forHTTPHeaderField:"Authorization") }
@@ -145,7 +149,7 @@ final class SupabaseManagedAuth: ManagedAuthService {
             struct Providers: Decodable { let google: Bool }
             let external: Providers
         }
-        let data = try await call("settings", method: "GET")
+        let data = try await call("settings", query: "setup_check=" + UUID().uuidString, method: "GET")
         guard let value = try? JSONDecoder().decode(Settings.self, from: data) else { throw ManagedAuthError.unavailable }
         guard value.external.google else { throw ManagedAuthError.googleNotConfigured }
     }

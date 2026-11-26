@@ -224,6 +224,8 @@ enum ManagedAuthTests {
         } catch {check(false,"provider transport fixture")}
         ManagedStubProtocol.handler = { request in
             guard request.url?.path == "/auth/v1/settings", request.httpMethod == "GET", request.httpBody == nil,
+                  URLComponents(url: request.url!, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "setup_check" })?.value?.isEmpty == false,
+                  request.value(forHTTPHeaderField: "Cache-Control") == "no-cache, no-store",
                   request.value(forHTTPHeaderField: "Authorization") == nil,
                   request.value(forHTTPHeaderField: "apikey") == "sb_publishable_fixture" else { throw ManagedAuthError.invalid }
             return (200, Data("{\"external\":{\"google\":false}}".utf8))

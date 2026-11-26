@@ -1,5 +1,18 @@
 # Launch work progress
 
+## 2026-11-26 — Google enabled; stale readiness response corrected
+
+Owner enabled Google in Supabase and registered Assistant Mac Beta in Google Cloud.
+The dashboard and fresh public API now both confirm enablement. A previously cached
+settings response incorrectly reported disabled; native and CLI settings checks now
+use a fresh non-secret query identifier and no-cache headers. Strict settings
+validation, PKCE/state and backend account verification remain required.
+
+The rebuilt app opens Google's actual sign-in page with the expected client and
+Supabase callback. Owner sign-in and the completed return to Assistant are pending;
+this is not yet an end-to-end login pass. Native preview checks, targeted readiness
+tests and backend typecheck pass. No paid AI or payment call occurred.
+
 ## 2026-11-26 — Google disabled-provider browser error fixed
 
 The app now reads Supabase’s public auth settings before starting a Google browser

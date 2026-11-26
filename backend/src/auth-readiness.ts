@@ -22,8 +22,10 @@ export function managedLoginEnvironment(env: NodeJS.ProcessEnv): NodeJS.ProcessE
 export async function inspectAuthProvider(env: NodeJS.ProcessEnv, fetcher: typeof fetch = fetch) {
   const base = supabaseProjectURL(env.SUPABASE_URL);
   async function get(path: string) {
-    const response = await fetcher(new URL(path, base), {redirect: 'error', signal: AbortSignal.timeout(5000),
-      headers: {apikey: env.SUPABASE_PUBLISHABLE_KEY ?? '', accept: 'application/json'}});
+    const url = new URL(path, base);
+    if (path === 'auth/v1/settings') url.searchParams.set('setup_check', crypto.randomUUID());
+    const response = await fetcher(url, {redirect: 'error', signal: AbortSignal.timeout(5000),
+      headers: {apikey: env.SUPABASE_PUBLISHABLE_KEY ?? '', accept: 'application/json', 'Cache-Control': 'no-cache, no-store'}});
     if (!response.ok || !response.headers.get('content-type')?.startsWith('application/json') || !response.body) {
       await response.body?.cancel(); throw new Error('Provider check failed.');
     }
