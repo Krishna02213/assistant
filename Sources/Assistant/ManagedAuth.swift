@@ -6,7 +6,7 @@ import Foundation
 import Security
 
 enum ManagedAuthError: LocalizedError {
-    case configuration, invalid, cancelled, unavailable, keychain, cooldown
+    case configuration, invalid, cancelled, unavailable, keychain, cooldown, googleNotConfigured
     var errorDescription: String? {
         switch self {
         case .configuration: return "Configure the public Supabase project URL and publishable key to enable sign-in."
@@ -15,6 +15,7 @@ enum ManagedAuthError: LocalizedError {
         case .unavailable: return "Sign-in could not complete. Check configuration and connection, then retry."
         case .keychain: return "Could not access saved sign-in in Keychain. Unlock it and retry."
         case .cooldown: return "Wait 60 seconds before requesting another email code."
+        case .googleNotConfigured: return "Google sign-in is not enabled yet. Finish the Google client setup in Supabase, then try again."
         }
     }
 }
@@ -85,6 +86,7 @@ private extension Data {
 }
 @MainActor
 protocol ManagedAuthService {
+    func ensureGoogleEnabled() async throws
     func sendOTP(email: String) async throws
     func verifyOTP(email: String, code: String) async throws -> ManagedCredential
     func exchange(code: String, verifier: String) async throws -> ManagedCredential
@@ -106,11 +108,11 @@ final class SupabaseManagedAuth: ManagedAuthService {
         session = URLSession(configuration: transport, delegate: ManagedRedirectBlocker(), delegateQueue: nil)
     }
     deinit { session.invalidateAndCancel() }
-    private func call(_ path: String, query: String? = nil, body: [String:String]? = nil, token: String? = nil) async throws -> Data {
+    private func call(_ path: String, query: String? = nil, body: [String:String]? = nil, token: String? = nil, method: String = "POST") async throws -> Data {
         var url = URLComponents(url: configuration.project.appendingPathComponent("auth/v1/" + path), resolvingAgainstBaseURL: false)!
         url.percentEncodedQuery = query
         var request = URLRequest(url: url.url!)
-        request.httpMethod = "POST"
+        request.httpMethod = method
         request.setValue(configuration.publishableKey, forHTTPHeaderField: "apikey")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         if let token { request.setValue("Bearer " + token, forHTTPHeaderField:"Authorization") }
@@ -137,6 +139,15 @@ final class SupabaseManagedAuth: ManagedAuthService {
             userID: response.user.id.lowercased(), expiresAt: Date().addingTimeInterval(TimeInterval(response.expires_in)))
         _ = try value.identity(project: configuration.namespace)
         return value
+    }
+    func ensureGoogleEnabled() async throws {
+        struct Settings: Decodable {
+            struct Providers: Decodable { let google: Bool }
+            let external: Providers
+        }
+        let data = try await call("settings", method: "GET")
+        guard let value = try? JSONDecoder().decode(Settings.self, from: data) else { throw ManagedAuthError.unavailable }
+        guard value.external.google else { throw ManagedAuthError.googleNotConfigured }
     }
     func sendOTP(email: String) async throws { _ = try await call("otp",body:["email":email]) }
     func verifyOTP(email: String, code: String) async throws -> ManagedCredential { try credential(await call("verify",body:["email":email,"token":code,"type":"email"])) }
@@ -313,6 +324,11 @@ final class ManagedAuthController: ObservableObject {
     @discardableResult
     func google() -> Task<Void,Never> {
         run { current in
+            // A public settings check catches unfinished setup before a browser opens.
+            // Check on every attempt so enabling the provider needs no app restart.
+            try await self.service.ensureGoogleEnabled()
+            try Task.checkCancellation()
+            guard current == self.generation else { return }
             let pkce = try ManagedPKCE()
             let callback = try await self.browser.authenticate(pkce.authorizationURL(self.configuration))
             guard current == self.generation else { return }

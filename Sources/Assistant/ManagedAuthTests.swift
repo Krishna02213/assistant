@@ -38,6 +38,8 @@ private final class MemoryCredentialStore: ManagedCredentialStore {
 }
 @MainActor
 private final class MockManagedService: ManagedAuthService {
+    var googleEnabled = true
+    func ensureGoogleEnabled() async throws { if !googleEnabled { throw ManagedAuthError.googleNotConfigured } }
     var otpEmails:[String]=[],verifyEmails:[String]=[],exchanges=0,refreshes=0,signouts=0
     var gate=false
     var pending:CheckedContinuation<ManagedCredential,Error>?
@@ -159,6 +161,12 @@ enum ManagedAuthTests {
         check(account.accountData.resume=="unsaved draft","same-user credential renewal preserves unsaved profile")
         await auth.logout()
         check(account.snapshot==nil && vault.value==nil && service.signouts==1 && paths.contains("/v1/auth/logout"),"logout revokes backend/provider and deletes saved credential")
+        service.googleEnabled = false; browser.last = nil
+        let beforeDisabled = service.exchanges
+        await auth.google().value
+        check(browser.last == nil && service.exchanges == beforeDisabled && account.snapshot == nil && auth.message == ManagedAuthError.googleNotConfigured.localizedDescription,
+              "disabled Google stays in app with setup message and never opens browser")
+        service.googleEnabled = true
         await auth.google().value
         check(account.snapshot != nil && service.exchanges==1,"Google callback exchanges PKCE then loads same account flow")
         await auth.closeApp()
@@ -214,6 +222,22 @@ enum ManagedAuthTests {
             check(authPaths==["/auth/v1/otp","/auth/v1/verify","/auth/v1/token?grant_type=pkce","/auth/v1/token?grant_type=refresh_token","/auth/v1/logout?scope=local"],"provider REST transport uses expected endpoints and grant types")
             check(authBodies.contains(["email":"transport@example.invalid","token":"123456","type":"email"]) && authBodies.contains(["auth_code":"fixture-code","code_verifier":"fixture-verifier"]),"OTP and PKCE payloads use provider contract")
         } catch {check(false,"provider transport fixture")}
+        ManagedStubProtocol.handler = { request in
+            guard request.url?.path == "/auth/v1/settings", request.httpMethod == "GET", request.httpBody == nil,
+                  request.value(forHTTPHeaderField: "Authorization") == nil,
+                  request.value(forHTTPHeaderField: "apikey") == "sb_publishable_fixture" else { throw ManagedAuthError.invalid }
+            return (200, Data("{\"external\":{\"google\":false}}".utf8))
+        }
+        do { try await transport.ensureGoogleEnabled(); check(false, "public provider check rejects disabled Google") }
+        catch { check((error as? ManagedAuthError) == .googleNotConfigured, "public provider check rejects disabled Google") }
+        ManagedStubProtocol.handler = { _ in (200, Data("{\"external\":{\"google\":true}}".utf8)) }
+        do { try await transport.ensureGoogleEnabled(); check(true, "provider enabled after setup is accepted") }
+        catch { check(false, "provider enabled after setup is accepted") }
+        for response in ["{}", "{\"external\":{\"google\":\"true\"}}", "invalid JSON"] {
+            ManagedStubProtocol.handler = { _ in (200, Data(response.utf8)) }
+            do { try await transport.ensureGoogleEnabled(); check(false, "malformed settings never authorize browser launch") }
+            catch { check(true, "malformed settings never authorize browser launch") }
+        }
         ManagedStubProtocol.handler={_ in (400,Data("private-provider-secret".utf8))}
         do {try await transport.sendOTP(email:"error@example.invalid");check(false,"provider errors sanitized")}
         catch {check(!error.localizedDescription.contains("private-provider-secret"),"provider errors sanitized")}

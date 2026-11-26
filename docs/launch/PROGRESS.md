@@ -1,5 +1,21 @@
 # Launch work progress
 
+## 2026-11-26 — Google disabled-provider browser error fixed
+
+The app now reads Supabase’s public auth settings before starting a Google browser
+session. Disabled Google produces a clear in-app setup message; malformed settings
+and provider/network failures also stop before browser launch. Each attempt checks
+again, so the provider can be enabled without restarting the app. No session, token
+or role is granted by this check; PKCE/state and backend verification remain intact.
+
+Verified against the actual project in the native UI: clicking Continue with Google
+shows the setup message inside the app and does not launch the JSON-error page.
+283 preview checks and 138 original checks pass (421 native checks). Google Cloud
+currently shows no OAuth clients, and Supabase’s real probe still reports Google
+disabled. Successful Google login is not claimed; client registration and private
+client-secret entry in Supabase are still required. No paid provider call occurred.
+
+
 ## 2026-11-26 — Dedicated email service selected
 
 Owner superseded the temporary Gmail delivery plan with a dedicated service.

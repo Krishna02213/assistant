@@ -101,3 +101,12 @@ References: [Supabase passwordless email](https://supabase.com/docs/guides/auth/
 [PKCE flow](https://supabase.com/docs/guides/auth/sessions/pkce-flow),
 [native deep links](https://supabase.com/docs/guides/auth/native-mobile-deep-linking),
 and the [official auth client transport](https://github.com/supabase/auth-js).
+
+## Disabled Google provider handling
+
+Before Google OAuth, the client GETs the fixed public `/auth/v1/settings` endpoint
+using only the project publishable key. If `external.google` is false it explains
+the missing provider setup in the app instead of launching a raw JSON error page.
+Missing/malformed settings and network errors fail closed. Every attempt rechecks;
+this status is not cached indefinitely. Actual Google login still requires an OAuth
+client ID/secret configured in Supabase and the registered callback.
