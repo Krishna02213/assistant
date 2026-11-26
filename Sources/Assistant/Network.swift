@@ -224,7 +224,7 @@ final class ClaudeClient {
 
     init(apiKey: String) {
         self.apiKey = apiKey
-        let override = ProcessInfo.processInfo.environment["ASSISTANT_ANTHROPIC_URL"]
+        let override = PersonalKeyMode.enabled ? nil : ProcessInfo.processInfo.environment["ASSISTANT_ANTHROPIC_URL"]
         endpoint = URL(string: override ?? "https://api.anthropic.com/v1/messages")!
     }
 

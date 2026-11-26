@@ -12,6 +12,8 @@ assert hashlib.sha256(data).hexdigest() == manifest['sha256'] and len(data) == m
 expected = {'Assistant Beta/START HERE.txt', 'Assistant Beta/release.json'} | {
     'Assistant Beta/Assistant Account Preview.app/Contents/' + name for name in
     ('Info.plist', 'MacOS/AssistantPreview', 'Resources/AppIcon.icns', '_CodeSignature/CodeResources')}
+helper = 'Assistant Beta/Assistant Account Preview.app/Contents/Helpers/Assistant Personal.app/Contents/'
+expected |= {helper + name for name in ('Info.plist', 'MacOS/AssistantPersonal', 'Resources/AppIcon.icns', '_CodeSignature/CodeResources')}
 with zipfile.ZipFile(archive_path) as archive:
     assert set(archive.namelist()) == expected
     executable = archive.getinfo('Assistant Beta/Assistant Account Preview.app/Contents/MacOS/AssistantPreview')
@@ -20,6 +22,12 @@ with zipfile.ZipFile(archive_path) as archive:
         archive.extractall(directory)
         app = Path(directory) / 'Assistant Beta/Assistant Account Preview.app'
         os.chmod(app / 'Contents/MacOS/AssistantPreview', 0o755)
+        helper_app = app / 'Contents/Helpers/Assistant Personal.app'
+        os.chmod(helper_app / 'Contents/MacOS/AssistantPersonal', 0o755)
+        assert (archive.getinfo(helper + 'MacOS/AssistantPersonal').external_attr >> 16) & 0o111
+        with (helper_app / 'Contents/Info.plist').open('rb') as stream:
+            helper_info = plistlib.load(stream)
+        assert helper_info['CFBundleIdentifier'] == 'local.assistant.accountpreview.personal' and helper_info['AssistantPersonalKeys'] is True
         subprocess.run(['codesign', '--verify', '--deep', '--strict', str(app)], check=True)
         with (app / 'Contents/Info.plist').open('rb') as stream:
             info = plistlib.load(stream)

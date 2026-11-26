@@ -72,6 +72,8 @@ struct AccountPreviewView: View {
                 HStack { ProgressView().controlSize(.small); Text("Connecting to local backend…").font(.callout) }
                 Button("Cancel") { Task { await model.logout() } }
             }
+            Divider()
+            PersonalWorkspaceEntry()
             if let message = model.message {
                 Label(message, systemImage: "exclamationmark.triangle")
                     .font(.callout).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)

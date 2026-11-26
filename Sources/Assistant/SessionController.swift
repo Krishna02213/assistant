@@ -361,6 +361,7 @@ final class SessionController: ObservableObject {
     }
 
     func ask(_ typed: String) {
+        guard !Keys.anthropic.isEmpty else { status = "Add your Anthropic key under Keys & resume"; return }
         let question = typed.trimmingCharacters(in: .whitespacesAndNewlines)
         if !question.isEmpty { show(question: question, speechEnd: Date()) }
     }

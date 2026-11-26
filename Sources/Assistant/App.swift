@@ -69,6 +69,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             (kVK_ANSI_Q, { [weak self] in self?.quit() }),
         ])
         if demo { session.runDemo() }
+        if PersonalKeyMode.enabled { showSettings() }
         if let path = ProcessInfo.processInfo.environment["ASSISTANT_SNAPSHOT"] {
             DispatchQueue.main.asyncAfter(deadline: .now() + 6) { self.writeSnapshot(to: path) }
         }
@@ -218,7 +219,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func showSettings() {
         if settingsWindow == nil {
             let window = NSWindow(contentViewController: NSHostingController(rootView: SettingsView()))
-            window.title = "Assistant Settings"
+            window.title = PersonalKeyMode.enabled ? "Assistant — Personal API Keys & Settings" : "Assistant Settings"
             window.sharingType = WindowCapturePolicy.sharingType
             window.styleMask = [.titled, .closable]
             window.isReleasedWhenClosed = false

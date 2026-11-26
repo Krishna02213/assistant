@@ -42,7 +42,7 @@ if arguments.contains("--selftest") {
     exit(SelfTest.run())
 }
 
-if arguments.contains("--account-preview") || Bundle.main.object(forInfoDictionaryKey: "AssistantAccountPreview") as? Bool == true {
+if !PersonalKeyMode.enabled && (arguments.contains("--account-preview") || Bundle.main.object(forInfoDictionaryKey: "AssistantAccountPreview") as? Bool == true) {
     MainActor.assumeIsolated {
         do {
             let environment = ProcessInfo.processInfo.environment

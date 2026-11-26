@@ -54,6 +54,9 @@ struct OverlayView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
+            if PersonalKeyMode.enabled {
+                Text("Personal API key · billed by your providers").font(.caption).foregroundStyle(.secondary)
+            }
             toolbar
             HStack {
                 ResumeUploadButton()
@@ -475,9 +478,9 @@ struct SettingsView: View {
     @AppStorage(Settings.answerFormat) private var answerFormat = "bullet"
     @AppStorage(Settings.answerLength) private var answerLength = "balanced"
     @AppStorage(Settings.tone) private var tone = "casual"
-    @State private var anthropicKey = Keychain.get("anthropic") ?? ""
-    @State private var deepgramKey = Keychain.get("deepgram") ?? ""
-    @State private var assemblyAIKey = Keychain.get("assemblyai") ?? ""
+    @State private var anthropicKey = PersonalKeyMode.enabled ? "" : Keychain.get("anthropic") ?? ""
+    @State private var deepgramKey = PersonalKeyMode.enabled ? "" : Keychain.get("deepgram") ?? ""
+    @State private var assemblyAIKey = PersonalKeyMode.enabled ? "" : Keychain.get("assemblyai") ?? ""
     @AppStorage(Settings.speechProvider) private var speechProvider = SpeechProvider.assemblyAI.rawValue
     @State private var profile = Store.profile
     @State private var job = Store.job
@@ -486,12 +489,15 @@ struct SettingsView: View {
         TabView {
             Form {
                 Section("API keys (stored in Keychain)") {
+                    if PersonalKeyMode.enabled { PersonalAPIKeyFields() }
+                    else {
                     SecureField("Deepgram", text: $deepgramKey)
                         .onChange(of: deepgramKey) { Keychain.set(deepgramKey, for: "deepgram") }
                     SecureField("AssemblyAI", text: $assemblyAIKey)
                         .onChange(of: assemblyAIKey) { Keychain.set(assemblyAIKey, for: "assemblyai") }
                     SecureField("Anthropic", text: $anthropicKey)
                         .onChange(of: anthropicKey) { Keychain.set(anthropicKey, for: "anthropic") }
+                    }
                 }
                 Section("Appearance") {
                     Slider(value: $backgroundOpacity, in: Settings.minimumBackgroundOpacity...1, step: 0.05) {

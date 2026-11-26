@@ -14,6 +14,8 @@ enum SelfTest {
         }
 
         for (passed, name) in ResumeTests.run() { check(passed, name) }
+        check(PersonalKeyMode.keychainService(personal: true) != PersonalKeyMode.keychainService(personal: false), "personal keys cannot overwrite original app keys")
+        check(PersonalKeyMode.storageFolder(personal: true) != PersonalKeyMode.storageFolder(personal: false), "personal workspace data is separate from original app")
 
         for (passed, name) in ScreenMonitorTests.run() { check(passed, name) }
 

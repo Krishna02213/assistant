@@ -3,7 +3,30 @@ import PDFKit
 import Security
 
 enum Keychain {
-    private static let service = "local.assistant.Assistant"
+    private static var service: String { PersonalKeyMode.keychainService(personal: PersonalKeyMode.enabled) }
+
+    static func contains(_ account: String) -> Bool {
+        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service, kSecAttrAccount as String: account,
+            kSecReturnAttributes as String: true]
+        return SecItemCopyMatching(query as CFDictionary, nil) == errSecSuccess
+    }
+
+    static func saveChecked(_ value: String, for account: String) throws {
+        let query: [String: Any] = [kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service, kSecAttrAccount as String: account]
+        if value.isEmpty {
+            let status = SecItemDelete(query as CFDictionary)
+            guard status == errSecSuccess || status == errSecItemNotFound else { throw ManagedAuthError.keychain }
+            return
+        }
+        let attributes: [String: Any] = [kSecValueData as String: Data(value.utf8),
+            kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly]
+        let status = SecItemUpdate(query as CFDictionary, attributes as CFDictionary)
+        if status == errSecItemNotFound {
+            guard SecItemAdd(query.merging(attributes) { _, new in new } as CFDictionary, nil) == errSecSuccess else { throw ManagedAuthError.keychain }
+        } else if status != errSecSuccess { throw ManagedAuthError.keychain }
+    }
 
     static func get(_ account: String) -> String? {
         let query: [String: Any] = [
@@ -33,13 +56,16 @@ enum Keychain {
 
 enum Keys {
     static var anthropic: String {
-        ProcessInfo.processInfo.environment["ANTHROPIC_API_KEY"] ?? Keychain.get("anthropic") ?? ""
+        if PersonalKeyMode.enabled { return Keychain.get("anthropic") ?? "" }
+        return ProcessInfo.processInfo.environment["ANTHROPIC_API_KEY"] ?? Keychain.get("anthropic") ?? ""
     }
     static var assemblyAI: String {
-        ProcessInfo.processInfo.environment["ASSEMBLYAI_API_KEY"] ?? Keychain.get("assemblyai") ?? ""
+        if PersonalKeyMode.enabled { return Keychain.get("assemblyai") ?? "" }
+        return ProcessInfo.processInfo.environment["ASSEMBLYAI_API_KEY"] ?? Keychain.get("assemblyai") ?? ""
     }
     static var deepgram: String {
-        ProcessInfo.processInfo.environment["DEEPGRAM_API_KEY"] ?? Keychain.get("deepgram") ?? ""
+        if PersonalKeyMode.enabled { return Keychain.get("deepgram") ?? "" }
+        return ProcessInfo.processInfo.environment["DEEPGRAM_API_KEY"] ?? Keychain.get("deepgram") ?? ""
     }
 }
 
@@ -47,7 +73,7 @@ enum Keys {
 enum Store {
     static let root: URL = {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        let url = base.appendingPathComponent("Assistant", isDirectory: true)
+        let url = base.appendingPathComponent(PersonalKeyMode.storageFolder(personal: PersonalKeyMode.enabled), isDirectory: true)
         try? FileManager.default.createDirectory(at: url.appendingPathComponent("sessions"), withIntermediateDirectories: true)
         return url
     }()

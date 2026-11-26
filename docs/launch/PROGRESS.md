@@ -1,5 +1,20 @@
 # Launch work progress
 
+## 2026-11-26 — Optional personal Claude API keys
+
+Added an account-screen entry to a separately identified Assistant Personal helper.
+It reuses the original assistant workspace, with personal Claude/transcription keys
+saved explicitly in a separate Keychain service and checked save/delete failures.
+Typed questions, screen assistance, original meeting controls and context/settings
+are available without Assistant wallet minutes. Live transcription still needs a
+separate transcription provider key. Personal files and settings are isolated from
+the installed original app, whose binary checksum remains unchanged.
+
+Verified native launch, secure fields, disabled empty Save controls and provider
+billing explanation. Native offline checks pass; package verification includes the
+signed helper and executable modes. No real keys were entered or paid calls made.
+Provider billing and full live session behavior still require owner testing.
+
 ## 2026-11-26 — Google enabled; stale readiness response corrected
 
 Owner enabled Google in Supabase and registered Assistant Mac Beta in Google Cloud.

@@ -27,13 +27,16 @@ with tempfile.TemporaryDirectory(prefix='assistant-beta-') as temp:
     stage.mkdir()
     target = stage / app.name
     # Whitelist: executable, public bundle metadata and icon. No source/env/Keychain data.
-    for relative in ('Contents/Info.plist', f'Contents/MacOS/{info["CFBundleExecutable"]}', 'Contents/Resources/AppIcon.icns'):
+    helper = 'Contents/Helpers/Assistant Personal.app/Contents/'
+    for relative in ('Contents/Info.plist', f'Contents/MacOS/{info["CFBundleExecutable"]}', 'Contents/Resources/AppIcon.icns',
+                     helper + 'Info.plist', helper + 'MacOS/AssistantPersonal', helper + 'Resources/AppIcon.icns'):
         source = app / relative
         if source.is_symlink() or not source.is_file():
             raise SystemExit('Unexpected bundle input.')
         destination = target / relative
         destination.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(source, destination)
+    subprocess.run(['codesign', '--force', '--sign', '-', '--identifier', 'local.assistant.accountpreview.personal', str(target / 'Contents/Helpers/Assistant Personal.app')], check=True)
     subprocess.run(['codesign', '--force', '--sign', '-', '--identifier', 'local.assistant.accountpreview', str(target)], check=True)
     subprocess.run(['codesign', '--verify', '--deep', '--strict', str(target)], check=True)
     (stage / 'release.json').write_text(json.dumps(manifest, indent=2) + '\n')

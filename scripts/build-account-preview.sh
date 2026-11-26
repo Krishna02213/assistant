@@ -50,5 +50,21 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 <key>NSAudioCaptureUsageDescription</key><string>Capture system audio only for explicitly started local checks: one sample or up to 60 seconds continuous. Audio is not saved.</string>
 </dict></plist>
 PLIST
+HELPER="$APP/Contents/Helpers/Assistant Personal.app"
+mkdir -p "$HELPER/Contents/MacOS" "$HELPER/Contents/Resources"
+cp "$BIN" "$HELPER/Contents/MacOS/AssistantPersonal"
+cp Resources/AppIcon.icns "$HELPER/Contents/Resources/AppIcon.icns"
+python3 - "$HELPER" <<'PY'
+import plistlib, sys
+from pathlib import Path
+with (Path(sys.argv[1]) / 'Contents/Info.plist').open('wb') as stream:
+    plistlib.dump({'CFBundleIdentifier': 'local.assistant.accountpreview.personal',
+        'CFBundleName': 'Assistant Personal', 'CFBundleExecutable': 'AssistantPersonal',
+        'CFBundlePackageType': 'APPL', 'CFBundleShortVersionString': '0.1.0', 'CFBundleVersion': '1',
+        'LSMinimumSystemVersion': '14.2', 'CFBundleIconFile': 'AppIcon', 'AssistantPersonalKeys': True,
+        'NSMicrophoneUsageDescription': 'Capture microphone audio for a session you start.',
+        'NSAudioCaptureUsageDescription': 'Capture meeting audio for a session you start.'}, stream)
+PY
+codesign --force --sign - --identifier local.assistant.accountpreview.personal "$HELPER"
 codesign --force --sign - --identifier local.assistant.accountpreview "$APP"
 echo "Built $PWD/$APP"

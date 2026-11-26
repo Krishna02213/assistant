@@ -1,9 +1,37 @@
 # Mac account and timer preview
 
 The separate development app supports static `local-fake` accounts and persistent
-`local-ledger` accounts with timed sessions. The owner chose local development
-without a Supabase project. Real Google/email OTP, payments and AI are not connected.
+`local-ledger` accounts with timed sessions. Real Google login has been verified
+with the owner's Supabase project; see [real login setup](REAL_LOGIN_SETUP.md).
+Managed AI and payments remain gated. The optional personal-key workspace uses
+the owner's own provider accounts directly, as described below.
 The installed Desktop app and its interview overlay remain unchanged.
+
+## Use your own Claude API key
+
+Click **Open personal-key workspace** on the account screen. The separate
+Assistant Personal helper opens the original overlay and settings. In Settings →
+General, enter an Anthropic API key in the secure Claude field and click Save.
+Saving makes no network request. A checkmark indicates a saved key; Remove deletes
+it. Existing keys are never displayed or copied from the old app. Typed questions
+and screen assistance use the Claude key; live listening additionally requires an
+AssemblyAI or Deepgram key and the normal macOS permissions. Use Settings → Context
+to add resume/job context for this workspace.
+
+Personal mode spends the configured providers' API balance, independently of the
+Assistant wallet. It does not transfer Claude credits or grant Assistant minutes.
+Only explicit user actions such as Ask, Screen or Start initiate provider usage;
+Start also enables the older workspace's automatic answer and prewarm behavior.
+Claude subscription credit is separate from API billing. Requests go directly to
+Anthropic's [Messages API](https://platform.claude.com/docs/en/api/overview).
+
+Keys use `local.assistant.accountpreview.personal-keys` in Keychain, with checked
+save/delete errors and device-only unlocked access. Personal data uses
+`~/Library/Application Support/Assistant Account Preview Personal`. The helper has
+its own bundle identity and does not read inherited API-key environment variables.
+The main app's real-login credentials, metered backend and original app remain
+separate. This optional workspace does not require the local backend to operate.
+Live paid requests and real credential persistence were not exercised by the agent.
 
 ## Run the persistent preview
 

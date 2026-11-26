@@ -23,13 +23,15 @@ discarding the temporary extraction. No original installed app is invoked.
 
 `build/beta/Assistant-beta-macos-arm64.zip` is produced on the current Apple silicon
 machine; Intel filenames are generated only when an Intel binary is actually built.
-The package contains exactly six files: the preview executable, Info.plist, icon,
-code signature, public release metadata and START HERE note. It does not copy source,
+The package contains the preview executable, Info.plist, icon and code signature,
+plus the separately identified personal-key helper's executable, metadata, icon and
+signature, public release metadata and START HERE note. It does not copy source,
 environment variables, extended attributes, credentials, personal files or caches.
 It verifies the preview bundle identifier before packaging and re-signs that copy
 ad hoc. It never installs/replaces the user's original Assistant.app.
 
-The separate development app is **not notarized** and needs the local backend.
+The separate development app is **not notarized**. Account features need the local
+backend; the optional personal-key workspace uses the user's own API accounts.
 The page states this before download and links setup notes. It is not a standalone
 public customer release. Do not bypass macOS protections; request a properly signed
 build when required. macOS 14.2 is the declared minimum, not a completed compatibility
