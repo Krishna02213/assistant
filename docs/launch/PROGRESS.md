@@ -1,5 +1,16 @@
 # Launch work progress
 
+## 2026-11-26 — Dedicated email service selected
+
+Owner superseded the temporary Gmail delivery plan with a dedicated service.
+Selected Resend SMTP for Supabase Auth, initially on its free transactional tier.
+Prepared the [configuration and acceptance checks](DEDICATED_EMAIL.md), with no
+email API key in the Mac app, public settings or backend. The Resend sign-in page
+is open; account sign-in/terms and the owner’s sending domain are pending. No
+Resend account, domain verification, key or live delivery is claimed complete.
+Gmail credential revocation is deferred until a verified replacement is working.
+
+
 ## 2026-11-26 — Real project connection, provider setup in progress
 
 Owner created the Assistant Supabase project and approved its native callback.

@@ -5,7 +5,9 @@ configuration is saved locally for the app and managed backend on port 8788. A r
 read-only probe confirms Email enabled and ES256 signing keys published; Google
 is not enabled yet. The approved native callback was saved (dashboard success
 notification observed). No actual sign-in or delivered numeric OTP is verified.
-Google consent-policy acceptance and email-sender setup remain pending. Claude
+Google consent branding was created by the owner. Google provider enablement and
+dedicated email delivery remain unverified. The owner chose a dedicated delivery
+service instead of Gmail; follow [the Resend setup](DEDICATED_EMAIL.md). Claude
 and payment gates remain off. Razorpay is deferred.
 
 ## 1. Create and configure the project
