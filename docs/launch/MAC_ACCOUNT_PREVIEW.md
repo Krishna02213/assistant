@@ -9,7 +9,7 @@ The installed Desktop app and its interview overlay remain unchanged.
 
 ## Use your own Claude API key
 
-Click **Open personal-key workspace** on the account screen. The separate
+Click **Open personal-key workspace / settings** on the account screen. The separate
 Assistant Personal helper opens the original overlay and settings. In Settings →
 General, enter an Anthropic API key in the secure Claude field and click Save.
 Saving makes no network request. A checkmark indicates a saved key; Remove deletes
@@ -32,6 +32,13 @@ its own bundle identity and does not read inherited API-key environment variable
 The main app's real-login credentials, metered backend and original app remain
 separate. This optional workspace does not require the local backend to operate.
 Live paid requests and real credential persistence were not exercised by the agent.
+
+After saving keys, click **Start live call assistant** directly on the account page.
+It opens or reuses Assistant Personal and requests session start, without toggling
+an existing call off. Missing keys or denied permissions return to its settings;
+macOS microphone/screen-recording permissions remain user controlled. Stop uses
+the workspace's existing Stop control. This button spends personal provider usage,
+not the managed wallet. Merely opening the account page never starts a call.
 
 ## Run the persistent preview
 

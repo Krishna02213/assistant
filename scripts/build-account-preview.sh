@@ -62,6 +62,7 @@ with (Path(sys.argv[1]) / 'Contents/Info.plist').open('wb') as stream:
         'CFBundleName': 'Assistant Personal', 'CFBundleExecutable': 'AssistantPersonal',
         'CFBundlePackageType': 'APPL', 'CFBundleShortVersionString': '0.1.0', 'CFBundleVersion': '1',
         'LSMinimumSystemVersion': '14.2', 'CFBundleIconFile': 'AppIcon', 'AssistantPersonalKeys': True,
+        'CFBundleURLTypes': [{'CFBundleURLName': 'Assistant Personal Start', 'CFBundleURLSchemes': ['assistant-personal']}],
         'NSMicrophoneUsageDescription': 'Capture microphone audio for a session you start.',
         'NSAudioCaptureUsageDescription': 'Capture meeting audio for a session you start.'}, stream)
 PY

@@ -16,6 +16,10 @@ enum SelfTest {
         for (passed, name) in ResumeTests.run() { check(passed, name) }
         check(PersonalKeyMode.keychainService(personal: true) != PersonalKeyMode.keychainService(personal: false), "personal keys cannot overwrite original app keys")
         check(PersonalKeyMode.storageFolder(personal: true) != PersonalKeyMode.storageFolder(personal: false), "personal workspace data is separate from original app")
+        check(PersonalKeyMode.isStartCommand(URL(string: "assistant-personal://start")!), "live start command accepted")
+        for url in ["https://start", "assistant-personal://stop", "assistant-personal://start?key=private", "assistant-personal://start/path", "assistant-personal://start#fragment", "assistant-personal://user@start", "assistant-personal://start:80"] {
+            check(!PersonalKeyMode.isStartCommand(URL(string: url)!), "unexpected live start command rejected")
+        }
 
         for (passed, name) in ScreenMonitorTests.run() { check(passed, name) }
 

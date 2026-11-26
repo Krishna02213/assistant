@@ -94,6 +94,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// Clicking the Dock icon brings the overlay back and makes it clickable again.
+    func application(_ application: NSApplication, open urls: [URL]) {
+        guard PersonalKeyMode.enabled, urls.count == 1, PersonalKeyMode.isStartCommand(urls[0]) else { return }
+        panel.ignoresMouseEvents = false
+        panel.orderFrontRegardless()
+        guard !session.isRunning, !session.isStarting else { return }
+        settingsWindow?.orderOut(nil)
+        Task {
+            await session.start()
+            if !session.isRunning { showSettings() }
+        }
+    }
+
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         panel.ignoresMouseEvents = false
         panel.orderFrontRegardless()

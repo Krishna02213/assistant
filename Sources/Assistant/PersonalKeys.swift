@@ -10,32 +10,38 @@ enum PersonalKeyMode {
     static func storageFolder(personal: Bool) -> String {
         personal ? "Assistant Account Preview Personal" : "Assistant"
     }
+    static func isStartCommand(_ url: URL) -> Bool {
+        url.scheme == "assistant-personal" && url.host == "start" && url.path.isEmpty &&
+        url.query == nil && url.fragment == nil && url.user == nil && url.password == nil && url.port == nil
+    }
 }
 
 @MainActor
 final class PersonalWorkspaceLauncher: ObservableObject {
     @Published private(set) var isRunning = false
     @Published private(set) var message: String?
-    private var process: Process?
-
-    func open() {
-        guard !isRunning else { return }
-        if let existing = NSRunningApplication.runningApplications(withBundleIdentifier: "local.assistant.accountpreview.personal").first {
-            existing.activate(options: [.activateIgnoringOtherApps]); return
-        }
-        let executable = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/Assistant Personal.app/Contents/MacOS/AssistantPersonal")
-        let child = Process()
-        child.executableURL = executable
-        child.arguments = ["--personal-keys"]
+    func open(startLive: Bool = false) {
+        let helper = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/Assistant Personal.app")
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.activates = true
+        configuration.arguments = ["--personal-keys"]
         // Never copy keys or provider-endpoint overrides through the environment.
-        child.environment = ProcessInfo.processInfo.environment.filter {
+        configuration.environment = ProcessInfo.processInfo.environment.filter {
             !$0.key.hasPrefix("ASSISTANT_") && !["ANTHROPIC_API_KEY", "ASSEMBLYAI_API_KEY", "DEEPGRAM_API_KEY"].contains($0.key)
         }
-        child.terminationHandler = { [weak self] _ in
-            Task { @MainActor in self?.isRunning = false; self?.process = nil }
+        let completion: @Sendable (NSRunningApplication?, Error?) -> Void = { [weak self] app, error in
+            Task { @MainActor in
+                self?.isRunning = app != nil && error == nil
+                self?.message = error == nil ? nil : "Could not open the personal-key workspace. Reopen Assistant and try again."
+            }
         }
-        do { try child.run(); process = child; isRunning = true; message = nil }
-        catch { message = "Could not open the personal-key workspace. Reopen Assistant and try again." }
+        if startLive {
+            // Target our signed bundled helper explicitly, rather than any scheme handler.
+            NSWorkspace.shared.open([URL(string: "assistant-personal://start")!], withApplicationAt: helper,
+                                    configuration: configuration, completionHandler: completion)
+        } else {
+            NSWorkspace.shared.openApplication(at: helper, configuration: configuration, completionHandler: completion)
+        }
     }
 }
 
@@ -46,8 +52,11 @@ struct PersonalWorkspaceEntry: View {
             Text("Use your own Claude API key").font(.headline)
             Text("Use your Anthropic API balance directly, without Assistant minutes. Keys are saved on this Mac in Keychain. Live transcription also requires an AssemblyAI or Deepgram key.")
                 .font(.caption).foregroundStyle(.secondary)
-            Button(launcher.isRunning ? "Personal workspace is open" : "Open personal-key workspace") { launcher.open() }
-                .disabled(launcher.isRunning)
+            Button("Start live call assistant") { launcher.open(startLive: true) }
+                .buttonStyle(.borderedProminent).tint(.teal)
+            Text("Starts microphone and meeting-audio capture with your saved keys. Your API providers charge for usage; macOS may ask for permissions.")
+                .font(.caption).foregroundStyle(.secondary)
+            Button("Open personal-key workspace / settings") { launcher.open() }
             if let message = launcher.message { Text(message).foregroundStyle(.orange) }
         }
         .padding(14).background(.teal.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))

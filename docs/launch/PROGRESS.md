@@ -1,5 +1,18 @@
 # Launch work progress
 
+## 2026-11-27 — Start live call directly from the account page
+
+Added a prominent Start live call assistant button beside personal-key setup.
+It targets the bundled helper through NSWorkspace, reusing an open workspace and
+delivering a strict, parameter-free start command. The helper starts only if idle;
+missing keys or unsuccessful permission checks show settings. Repeated clicks
+cannot toggle a running call off. Opening settings alone still makes no paid call.
+
+Verified the new native button and existing saved-key indicators without reading
+keys or starting capture. Offline native checks pass, including rejected foreign
+or parameterized start URLs. The full live-start path was not executed because it
+would initiate provider usage. The installed original app remains separate.
+
 ## 2026-11-26 — Optional personal Claude API keys
 
 Added an account-screen entry to a separately identified Assistant Personal helper.
