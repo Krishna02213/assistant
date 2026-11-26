@@ -5,9 +5,10 @@ configuration is saved locally for the app and managed backend on port 8788. A r
 read-only probe confirms Email and Google enabled and ES256 signing keys published.
 The app opens Google's real sign-in page using the registered Assistant Mac Beta
 client. The approved native callback was saved (dashboard success
-notification observed). No actual sign-in or delivered numeric OTP is verified.
-Google consent branding was created by the owner. The completed OAuth callback and
-dedicated email delivery remain unverified. The owner chose a dedicated delivery
+notification observed). Owner completed Google sign-in and the app returned to a
+real signed-in account after backend verification, with zero available minutes.
+Delivered numeric OTP and dedicated email delivery remain unverified. Google
+consent branding was created by the owner. The owner chose a dedicated delivery
 service instead of Gmail; follow [the Resend setup](DEDICATED_EMAIL.md). Claude
 and payment gates remain off. Razorpay is deferred.
 

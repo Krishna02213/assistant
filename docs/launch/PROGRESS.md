@@ -9,8 +9,10 @@ use a fresh non-secret query identifier and no-cache headers. Strict settings
 validation, PKCE/state and backend account verification remain required.
 
 The rebuilt app opens Google's actual sign-in page with the expected client and
-Supabase callback. Owner sign-in and the completed return to Assistant are pending;
-this is not yet an end-to-end login pass. Native preview checks, targeted readiness
+Supabase callback. Owner completed sign-in; the native app returned and displayed
+the real signed-in account after backend verification, with zero available minutes
+and managed AI disabled. Google login passed this live check. Email OTP delivery
+and subsequent saved-session/restart behavior remain separate checks. Native preview checks, targeted readiness
 tests and backend typecheck pass. No paid AI or payment call occurred.
 
 ## 2026-11-26 — Google disabled-provider browser error fixed
